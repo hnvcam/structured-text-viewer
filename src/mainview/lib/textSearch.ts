@@ -17,12 +17,15 @@ interface TextSegment {
   start: number; // offset of node's text within the concatenated string
 }
 
-// Search `root` for `query` (case-insensitive) and return a Range per match.
-// Matches may span inline formatting (e.g. "foo **bar**") but never cross a
-// block boundary, because a separator is inserted between blocks.
-export function findTextRanges(root: HTMLElement, query: string): Range[] {
-  if (!query) return [];
+// The visible text of a DOM subtree, concatenated, with a map back to the
+// text nodes. Blocks are separated by '\n' so matches never cross them.
+export interface TextIndex {
+  text: string;
+  lower: string;
+  segments: TextSegment[];
+}
 
+export function buildTextIndex(root: HTMLElement): TextIndex {
   const segments: TextSegment[] = [];
   let text = '';
   let prevBlock: Element | null = null;
@@ -44,7 +47,14 @@ export function findTextRanges(root: HTMLElement, query: string): Range[] {
     text += node.nodeValue ?? '';
   }
 
-  const haystack = text.toLowerCase();
+  return { text, lower: text.toLowerCase(), segments };
+}
+
+// Every (case-insensitive) occurrence of `query` in an index, as Ranges.
+// Matches may span inline formatting (e.g. "foo **bar**").
+export function findInIndex(index: TextIndex, query: string): Range[] {
+  const { text, lower: haystack, segments } = index;
+  if (!query || !segments.length) return [];
   const needle = query.toLowerCase();
   const ranges: Range[] = [];
 
@@ -78,8 +88,16 @@ export function findTextRanges(root: HTMLElement, query: string): Range[] {
   return ranges;
 }
 
-const ALL_HIGHLIGHT = 'search-results';
-const CURRENT_HIGHLIGHT = 'search-current';
+// Search `root` for `query` (case-insensitive) and return a Range per match.
+export function findTextRanges(root: HTMLElement, query: string): Range[] {
+  if (!query) return [];
+  return findInIndex(buildTextIndex(root), query);
+}
+
+// Each channel (in-document search, PII review) has its own pair of named
+// highlights, styled in index.css as ::highlight(<channel>-results) and
+// ::highlight(<channel>-current).
+export type HighlightChannel = 'search' | 'pii';
 
 export function supportsHighlights(): boolean {
   return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
@@ -88,24 +106,24 @@ export function supportsHighlights(): boolean {
 // WebKit (macOS/Linux webviews) only repaints the ranges of the highlight that
 // is currently registered: replacing or deleting a registry entry leaves the
 // old highlight's pixels on screen until something else repaints them. So we
-// register one pair of Highlight objects for the page's lifetime and mutate
-// them in place, and additionally force a repaint of the searched content.
-let highlights: { all: Highlight; current: Highlight } | null = null;
+// register one pair of Highlight objects per channel for the page's lifetime
+// and mutate them in place, and additionally force a repaint of the content.
+const highlights = new Map<HighlightChannel, { all: Highlight; current: Highlight }>();
 
-function getHighlights(): { all: Highlight; current: Highlight } | null {
+function getHighlights(channel: HighlightChannel): { all: Highlight; current: Highlight } | null {
   if (!supportsHighlights()) return null;
-  if (!highlights) {
+  let hl = highlights.get(channel);
+  if (!hl) {
     const current = new Highlight();
-    current.priority = 1; // paint the current match over the others
-    highlights = { all: new Highlight(), current };
+    current.priority = channel === 'pii' ? 3 : 1; // paint the current match over the others
+    const all = new Highlight();
+    all.priority = channel === 'pii' ? 2 : 0;
+    hl = { all, current };
+    highlights.set(channel, hl);
   }
-  if (CSS.highlights.get(ALL_HIGHLIGHT) !== highlights.all) {
-    CSS.highlights.set(ALL_HIGHLIGHT, highlights.all);
-  }
-  if (CSS.highlights.get(CURRENT_HIGHLIGHT) !== highlights.current) {
-    CSS.highlights.set(CURRENT_HIGHLIGHT, highlights.current);
-  }
-  return highlights;
+  if (CSS.highlights.get(`${channel}-results`) !== hl.all) CSS.highlights.set(`${channel}-results`, hl.all);
+  if (CSS.highlights.get(`${channel}-current`) !== hl.current) CSS.highlights.set(`${channel}-current`, hl.current);
+  return hl;
 }
 
 // Invalidate the painted pixels of `el` without touching layout: an opacity
@@ -150,9 +168,22 @@ function clearFallbackSelection(): void {
 }
 
 // Paint all matches inside `root`, with `current` emphasized.
-export function paintHighlights(ranges: Range[], current: number, root?: HTMLElement | null): void {
-  const cur = ranges[current];
-  const hl = getHighlights();
+export function paintHighlights(
+  ranges: Range[],
+  current: number,
+  root?: HTMLElement | null,
+  channel: HighlightChannel = 'search'
+): void {
+  paintRanges(channel, ranges, ranges[current] ?? null, root);
+}
+
+export function paintRanges(
+  channel: HighlightChannel,
+  ranges: Range[],
+  cur: Range | null,
+  root?: HTMLElement | null
+): void {
+  const hl = getHighlights(channel);
   if (hl) {
     hl.all.clear();
     hl.current.clear();
@@ -171,8 +202,8 @@ export function paintHighlights(ranges: Range[], current: number, root?: HTMLEle
   }
 }
 
-export function clearHighlights(root?: HTMLElement | null): void {
-  paintHighlights([], 0, root);
+export function clearHighlights(root?: HTMLElement | null, channel: HighlightChannel = 'search'): void {
+  paintRanges(channel, [], null, root);
 }
 
 // Bring `range` into view inside the scroll `container`: nested horizontally

@@ -6,7 +6,8 @@ import { StatusBar } from './components/StatusBar';
 import { Separator } from './components/ui/separator';
 import { useTheme } from './hooks/useTheme';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { FileTreeItem, ViewableFileType, Workspace } from './types';
+import { FileTreeItem, ViewableFileType, Workspace, isDirty } from './types';
+import { useConfirmDialog } from './components/ConfirmDialog';
 import { rpc } from './rpcClient';
 import { isWithin, parentPath, pathKey, samePath } from './lib/paths';
 
@@ -17,7 +18,7 @@ const DEFAULT_SIDEBAR_WIDTH = 280;
 const AUTO_REFRESH_MS = 15_000;
 
 function newWorkspace(dirPath: string, treeItems: FileTreeItem[]): Workspace {
-  return { dirPath, treeItems, selectedFile: null, fileType: null, content: null, error: null, stats: null };
+  return { dirPath, treeItems, selectedFile: null, fileType: null, content: null, savedContent: null, error: null, stats: null };
 }
 
 // Return `tree` with the folder at `folderPath` given `children`.
@@ -59,9 +60,14 @@ async function buildTree(
   return tree;
 }
 
+function fileName(filePath: string): string {
+  return filePath.split(/[\\/]/).pop() || filePath;
+}
+
 function App() {
   // Theme
   const { theme, toggleTheme } = useTheme();
+  const { ask, dialog } = useConfirmDialog();
 
   // Open folders (tabs), each with its own tree and open file
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -179,7 +185,9 @@ function App() {
       if (!isCurrent()) return;
       updateWorkspace(
         dirPath,
-        result.error ? { error: result.error, content: null } : { error: null, content: result.content }
+        result.error
+          ? { error: result.error, content: null, savedContent: null }
+          : { error: null, content: result.content, savedContent: result.content }
       );
 
       const stats = await rpc.request.getFileStats({ filePath: path });
@@ -189,9 +197,99 @@ function App() {
       }
     } catch (error) {
       if (!isCurrent()) return;
-      updateWorkspace(dirPath, { error: `Failed to read file: ${(error as Error).message}`, content: null });
+      updateWorkspace(dirPath, { error: `Failed to read file: ${(error as Error).message}`, content: null, savedContent: null });
     }
   }, [updateWorkspace]);
+
+  // Save a tab's edited file. Before writing, the bun side checks the file
+  // still matches what was loaded; if it changed (or vanished) the user decides
+  // whether to overwrite it. Resolves true once the edits are on disk.
+  const [savingDir, setSavingDir] = useState<string | null>(null);
+  const saveWorkspace = useCallback(async (dirPath: string, force = false): Promise<boolean> => {
+    const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
+    if (!ws?.selectedFile || !isDirty(ws)) return true;
+    const filePath = ws.selectedFile;
+    const sent = ws.content as string;
+    setSavingDir(dirPath);
+    let result: Awaited<ReturnType<typeof rpc.request.saveFile>>;
+    try {
+      result = await rpc.request.saveFile({ filePath, baseContent: ws.savedContent as string, content: sent, force });
+    } catch (error) {
+      result = { error: `Failed to save: ${(error as Error).message}` };
+    } finally {
+      setSavingDir(null);
+    }
+
+    if (result.conflict) {
+      const name = fileName(filePath);
+      const choice = await ask({
+        title: result.conflict === 'missing' ? 'File no longer exists' : 'File changed on disk',
+        message:
+          result.conflict === 'missing'
+            ? `${name} was deleted or moved since it was opened.\n\nSave your version as a new file at the same path?`
+            : `${name} was modified outside the app since it was opened.\n\nOverwrite it with your version (the other changes are lost), or reload it from disk (your changes are lost)?`,
+        actions: [
+          { value: 'cancel', label: 'Cancel' },
+          ...(result.conflict === 'changed' ? [{ value: 'reload' as const, label: 'Reload from disk' }] : []),
+          { value: 'overwrite', label: result.conflict === 'missing' ? 'Save' : 'Overwrite', variant: 'destructive' },
+        ],
+        dismissValue: 'cancel',
+      });
+      if (choice === 'overwrite') return saveWorkspace(dirPath, true);
+      if (choice === 'reload') await loadFile(dirPath, filePath);
+      return false;
+    }
+
+    if (result.error || result.content === undefined) {
+      await ask({
+        title: 'Could not save',
+        message: result.error ?? 'Unknown error',
+        actions: [{ value: 'ok', label: 'OK', variant: 'default' }],
+        dismissValue: 'ok',
+      });
+      return false;
+    }
+
+    const saved = result.content;
+    setWorkspaces((prev) =>
+      prev.map((w) =>
+        w.dirPath === dirPath && w.selectedFile === filePath
+          ? // Keep edits made while the save was in flight.
+            { ...w, savedContent: saved, content: w.content === sent ? saved : w.content }
+          : w
+      )
+    );
+    const stats = await rpc.request.getFileStats({ filePath }).catch(() => null);
+    if (stats && !stats.error) {
+      setWorkspaces((prev) =>
+        prev.map((w) =>
+          w.dirPath === dirPath && w.selectedFile === filePath ? { ...w, stats: { size: stats.size, modified: stats.modified } } : w
+        )
+      );
+    }
+    return true;
+  }, [ask, loadFile]);
+
+  // Before leaving a tab's edited file (opening another file, closing the tab):
+  // ask whether to save. Resolves true if it's fine to go ahead.
+  const confirmLeave = useCallback(async (dirPath: string): Promise<boolean> => {
+    const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
+    if (!ws?.selectedFile || !isDirty(ws)) return true;
+    const choice = await ask({
+      title: 'Unsaved changes',
+      message: `Save the changes to ${fileName(ws.selectedFile)}?`,
+      actions: [
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'discard', label: "Don't save", variant: 'outline' },
+        { value: 'save', label: 'Save', variant: 'default' },
+      ],
+      dismissValue: 'cancel',
+    });
+    if (choice === 'cancel') return false;
+    if (choice === 'save') return saveWorkspace(dirPath);
+    updateWorkspace(dirPath, { content: ws.savedContent });
+    return true;
+  }, [ask, saveWorkspace, updateWorkspace]);
 
   // Open a folder in a new tab, or switch to it if it's already open.
   const openWorkspace = useCallback(async (dirPath: string) => {
@@ -222,10 +320,12 @@ function App() {
     if (dirPath === activeDirRef.current) return;
     setActiveDir(dirPath);
     const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
-    if (ws?.selectedFile) void loadFile(dirPath, ws.selectedFile);
+    // A file with unsaved edits is left as is (not re-read from disk).
+    if (ws?.selectedFile && !isDirty(ws)) void loadFile(dirPath, ws.selectedFile);
   }, [loadFile]);
 
-  const closeWorkspace = useCallback((dirPath: string) => {
+  const closeWorkspace = useCallback(async (dirPath: string) => {
+    if (!(await confirmLeave(dirPath))) return;
     const list = workspacesRef.current;
     const index = list.findIndex((w) => w.dirPath === dirPath);
     if (index < 0) return;
@@ -236,9 +336,9 @@ function App() {
       // Activate the tab that slides into this position, or the new last one.
       const next = remaining[Math.min(index, remaining.length - 1)];
       setActiveDir(next?.dirPath ?? null);
-      if (next?.selectedFile) void loadFile(next.dirPath, next.selectedFile);
+      if (next?.selectedFile && !isDirty(next)) void loadFile(next.dirPath, next.selectedFile);
     }
-  }, [loadFile]);
+  }, [loadFile, confirmLeave]);
 
   const cycleWorkspace = useCallback((delta: 1 | -1) => {
     const list = workspacesRef.current;
@@ -255,14 +355,20 @@ function App() {
   }, [selectWorkspace]);
 
   const closeActiveWorkspace = useCallback(() => {
-    if (activeDirRef.current) closeWorkspace(activeDirRef.current);
+    if (activeDirRef.current) void closeWorkspace(activeDirRef.current);
   }, [closeWorkspace]);
 
   // Handle file selection
   const handleSelectFile = useCallback(async (dirPath: string, path: string, type: ViewableFileType) => {
+    const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
+    if (isDirty(ws)) {
+      // Re-selecting the edited file keeps the edits.
+      if (ws?.selectedFile === path) return;
+      if (!(await confirmLeave(dirPath))) return;
+    }
     updateWorkspace(dirPath, { selectedFile: path, fileType: type, error: null });
     await loadFile(dirPath, path);
-  }, [updateWorkspace, loadFile]);
+  }, [updateWorkspace, loadFile, confirmLeave]);
 
   // Handle zoom
   const handleZoomIn = useCallback(() => {
@@ -339,7 +445,8 @@ function App() {
         try {
           const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
           const filePath = ws?.selectedFile;
-          if (!cancelled && filePath) {
+          // Files with unsaved edits aren't reloaded; saving checks for changes on disk.
+          if (!cancelled && filePath && !isDirty(ws)) {
             const stats = await rpc.request.getFileStats({ filePath });
             const current = workspacesRef.current.find((w) => w.dirPath === dirPath);
             // A missing file is reloaded once (to show the error), then left
@@ -350,7 +457,7 @@ function App() {
                 !current?.stats ||
                 current.stats.size !== stats.size ||
                 current.stats.modified !== stats.modified;
-            if (!cancelled && current?.selectedFile === filePath && changed) {
+            if (!cancelled && current?.selectedFile === filePath && !isDirty(current) && changed) {
               await loadFile(dirPath, filePath);
             }
           }
@@ -372,13 +479,62 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const handleRefreshFile = useCallback(async () => {
     if (!active?.selectedFile) return;
+    if (isDirty(active)) {
+      const choice = await ask({
+        title: 'Discard unsaved changes?',
+        message: `Reloading ${fileName(active.selectedFile)} from disk discards your unsaved changes.`,
+        actions: [
+          { value: 'cancel', label: 'Cancel' },
+          { value: 'reload', label: 'Discard and reload', variant: 'destructive' },
+        ],
+        dismissValue: 'cancel',
+      });
+      if (choice !== 'reload') return;
+    }
     setRefreshing(true);
     try {
       await loadFile(active.dirPath, active.selectedFile);
     } finally {
       setRefreshing(false);
     }
-  }, [active?.dirPath, active?.selectedFile, loadFile]);
+  }, [active, loadFile, ask]);
+
+  // Edits from the viewer (PII anonymization) to the active tab's file.
+  const handleEdit = useCallback((content: string) => {
+    const dirPath = activeDirRef.current;
+    if (dirPath) updateWorkspace(dirPath, { content });
+  }, [updateWorkspace]);
+
+  const handleSave = useCallback(() => {
+    const dirPath = activeDirRef.current;
+    if (dirPath) void saveWorkspace(dirPath);
+  }, [saveWorkspace]);
+
+  const handleDiscard = useCallback(async () => {
+    const dirPath = activeDirRef.current;
+    const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
+    if (!dirPath || !ws?.selectedFile || !isDirty(ws)) return;
+    const choice = await ask({
+      title: 'Discard unsaved changes?',
+      message: `Your changes to ${fileName(ws.selectedFile)} will be lost and the file reloaded from disk.`,
+      actions: [
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'discard', label: 'Discard', variant: 'destructive' },
+      ],
+      dismissValue: 'cancel',
+    });
+    if (choice !== 'discard') return;
+    updateWorkspace(dirPath, { content: ws.savedContent });
+    await loadFile(dirPath, ws.selectedFile);
+  }, [ask, loadFile, updateWorkspace]);
+
+  // Cmd/Ctrl+S saves when the open file has unsaved changes.
+  const handleSaveShortcut = useCallback((): boolean => {
+    const ws = workspacesRef.current.find((w) => w.dirPath === activeDirRef.current);
+    if (!isDirty(ws)) return false;
+    handleSave();
+    return true;
+  }, [handleSave]);
 
   // Handle expanded state change
   const handleExpandStateChange = useCallback(async (state: Record<string, boolean>) => {
@@ -423,6 +579,7 @@ function App() {
     onZoomOut: handleZoomOut,
     onZoomReset: handleZoomReset,
     onRefresh: handleRefreshFile,
+    onSave: handleSaveShortcut,
     onCloseTab: closeActiveWorkspace,
     onCycleTab: cycleWorkspace,
     onSelectTab: selectWorkspaceAt,
@@ -471,6 +628,11 @@ function App() {
             tocOpen={tocOpen}
             onRefresh={handleRefreshFile}
             refreshing={refreshing}
+            onEdit={handleEdit}
+            dirty={isDirty(active)}
+            saving={savingDir !== null && savingDir === active?.dirPath}
+            onSave={handleSave}
+            onDiscard={handleDiscard}
           />
         </div>
       </div>
@@ -480,6 +642,7 @@ function App() {
         fileModified={active?.stats?.modified ?? null}
         fileType={active?.fileType ?? null}
       />
+      {dialog}
     </div>
   );
 }

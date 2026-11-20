@@ -314,6 +314,17 @@ body.col-resizing * {
   color: #fff;
 }
 
+/* PII review highlights (components/PiiBar.tsx) */
+::highlight(pii-results) {
+  background-color: rgb(239 68 68 / 0.28);
+  color: inherit;
+}
+
+::highlight(pii-current) {
+  background-color: rgb(220 38 38);
+  color: #fff;
+}
+
 /* Scrollable without a visible scrollbar (workspace tab strip) */
 .no-scrollbar {
   scrollbar-width: none;

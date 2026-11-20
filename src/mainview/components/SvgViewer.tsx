@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { RefreshFileButton } from './RefreshFileButton';
+import { PiiBar, PiiToggleButton, SourceView } from './PiiBar';
 import { ZoomIn, ZoomOut, RotateCcw, Minimize, Hand } from 'lucide-react';
 
 interface SvgViewerProps {
   content: string;
   onRefresh: () => void;
   refreshing: boolean;
+  onEdit: (content: string) => void;
 }
 
-export function SvgViewer({ content, onRefresh, refreshing }: SvgViewerProps) {
+export function SvgViewer({ content, onRefresh, refreshing, onEdit }: SvgViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [piiOpen, setPiiOpen] = useState(false);
+  const sourceScrollRef = useRef<HTMLDivElement>(null);
+  const sourceRef = useRef<HTMLPreElement>(null);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -94,12 +99,27 @@ export function SvgViewer({ content, onRefresh, refreshing }: SvgViewerProps) {
         </Button>
         <div className="mx-1 h-4 w-px bg-border" />
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
+        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
         <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
           <Hand className="h-4 w-4" />
           <span>Drag to pan</span>
         </div>
       </div>
 
+      {piiOpen && (
+        <PiiBar
+          content={content}
+          format="text"
+          mode="source"
+          contentRef={sourceRef}
+          scrollRef={sourceScrollRef}
+          onEdit={onEdit}
+          onClose={() => setPiiOpen(false)}
+        />
+      )}
+
+      {/* While reviewing PII the source is shown over the (still laid out) rendering. */}
+      <div className="relative flex flex-1 overflow-hidden">
       <div
         ref={containerRef}
         className="flex-1 overflow-hidden bg-card"
@@ -118,6 +138,8 @@ export function SvgViewer({ content, onRefresh, refreshing }: SvgViewerProps) {
             transition: isDragging ? 'none' : 'transform 0.1s ease-out',
           }}
         />
+      </div>
+        {piiOpen && <SourceView ref={sourceScrollRef} content={content} contentRef={sourceRef} />}
       </div>
     </div>
   );

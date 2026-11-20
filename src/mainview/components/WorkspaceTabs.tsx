@@ -3,13 +3,15 @@ import { Folder, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { baseName, parentPath, relativeDir } from '@/lib/paths';
-import { FileType } from '@/types';
+import { FileType, isDirty } from '@/types';
 import { FileIcon } from './TreeView';
 
 export interface WorkspaceTab {
   dirPath: string;
   selectedFile: string | null;
   fileType: FileType;
+  content: string | null;
+  savedContent: string | null;
 }
 
 interface WorkspaceTabsProps {
@@ -58,8 +60,10 @@ export function WorkspaceTabs({ tabs, activeDir, onSelect, onClose, onOpen }: Wo
           if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
         }}
       >
-        {tabs.map(({ dirPath: dir, selectedFile, fileType }, i) => {
+        {tabs.map((tab, i) => {
+          const { dirPath: dir, selectedFile, fileType } = tab;
           const isActive = dir === activeDir;
+          const unsaved = isDirty(tab);
           const { name, hint } = labels[i]!;
           const subDir = selectedFile ? relativeDir(selectedFile, dir) : '';
           const tooltip = selectedFile ?? dir;
@@ -103,6 +107,9 @@ export function WorkspaceTabs({ tabs, activeDir, onSelect, onClose, onOpen }: Wo
                   )}
                   <FileIcon type={fileType} className="h-3.5 w-3.5 flex-shrink-0" />
                   <span className="min-w-[3rem] truncate">{baseName(selectedFile)}</span>
+                  {unsaved && (
+                    <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-amber-500" title="Unsaved changes" />
+                  )}
                 </>
               )}
               <button

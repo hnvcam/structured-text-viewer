@@ -17,9 +17,12 @@ src/
     App.tsx             — Root React component
     index.html          — HTML template (Vite entry: <script src="./index.tsx">)
     index.css           — Tailwind source (@tailwind directives, imported in index.tsx)
-    components/         — TitleBar, Sidebar, TreeView, Viewer, MarkdownViewer, MermaidViewer, JsonViewer (.json/.jsonp; .bson decoded to Extended JSON in bun readFile), StatusBar
+    components/         — TitleBar, Sidebar, TreeView, Viewer, MarkdownViewer, MermaidViewer, JsonViewer (.json/.jsonp; .bson decoded to Extended JSON in bun readFile), StatusBar, PiiBar (PII review/anonymize), ConfirmDialog
     hooks/              — useTheme, useKeyboardShortcuts
     lib/utils.ts        — cn() (clsx + tailwind-merge)
+    lib/pii.ts          — PII detection (patterns + validators + key/label/table context) and masking, on source text
+    lib/piiLocate.ts    — maps PII hits (source offsets) to DOM Ranges per viewer (rendered / json / source)
+    lib/textSearch.ts   — DOM text index + CSS Custom Highlight channels ('search', 'pii')
     types/index.ts      — FileTreeItem, FileStats, AppState
   shared/rpc.ts         — AppRPC type schema (shared bun ↔ webview)
   types/three.d.ts      — Stub to suppress missing @types/three in electrobun
@@ -71,6 +74,11 @@ nohup ~/.local/opt/structured-text-viewer/bin/launcher >/dev/null 2>&1 &
 2. Electrobun bundles `src/bun/index.ts` and copies `dist/` → `views/mainview/`
 3. App loads `views://mainview/index.html` (or Vite dev server if running)
 
+## Editing (PII anonymize)
+- The app is view-only except for PII anonymization: `Workspace.content` is what's shown, `savedContent` what's on disk; they differ while there are unsaved edits (`isDirty`).
+- Dirty files are never auto-refreshed or re-read on tab switch; opening another file / closing the tab / reloading asks first. Cmd/Ctrl+S saves when dirty (otherwise it focuses search).
+- Use `useConfirmDialog()` for prompts — don't rely on `window.confirm` in the webview.
+
 ## Key conventions
 - `@/*` alias → `src/mainview/*`
 - CSS: import in `index.tsx`, not via HTML `<link>`
@@ -87,6 +95,7 @@ nohup ~/.local/opt/structured-text-viewer/bin/launcher >/dev/null 2>&1 &
 | `getWorkspaces` | `{}` | `{ directories, active }` — folders open as tabs |
 | `setWorkspaces` | `{ directories, active }` | `void` |
 | `readFile` | `{ filePath }` | `{ content, error? }` |
+| `saveFile` | `{ filePath, baseContent, content, force? }` | `{ content?, conflict?: 'changed' \| 'missing', error? }` — refuses if disk ≠ `baseContent` unless `force`; .bson edits are diffed against the Extended JSON view and applied to the typed docs |
 | `getFileStats` | `{ filePath }` | `{ size, modified, error? }` |
 | `scanDirectory` | `{ dirPath }` | `FileTreeItem[]` |
 | `openExternal` | `{ url }` | `void` |

@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { RefreshFileButton } from './RefreshFileButton';
+import { PiiBar, PiiToggleButton, SourceView } from './PiiBar';
 import { ZoomIn, ZoomOut, RotateCcw, Hand, MousePointer } from 'lucide-react';
 
 interface HtmlViewerProps {
   content: string;
   onRefresh: () => void;
   refreshing: boolean;
+  onEdit: (content: string) => void;
 }
 
-export function HtmlViewer({ content, onRefresh, refreshing }: HtmlViewerProps) {
+export function HtmlViewer({ content, onRefresh, refreshing, onEdit }: HtmlViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [piiOpen, setPiiOpen] = useState(false);
+  const sourceScrollRef = useRef<HTMLDivElement>(null);
+  const sourceRef = useRef<HTMLPreElement>(null);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -64,6 +69,7 @@ export function HtmlViewer({ content, onRefresh, refreshing }: HtmlViewerProps) 
         </Button>
         <div className="mx-1 h-4 w-px bg-border" />
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
+        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
         <div className="ml-2 h-4 w-px bg-border" />
         <Button
           variant={interactMode ? 'default' : 'outline'}
@@ -80,6 +86,20 @@ export function HtmlViewer({ content, onRefresh, refreshing }: HtmlViewerProps) 
         )}
       </div>
 
+      {piiOpen && (
+        <PiiBar
+          content={content}
+          format="text"
+          mode="source"
+          contentRef={sourceRef}
+          scrollRef={sourceScrollRef}
+          onEdit={onEdit}
+          onClose={() => setPiiOpen(false)}
+        />
+      )}
+
+      {/* While reviewing PII the source is shown over the (still laid out) rendering. */}
+      <div className="relative flex flex-1 overflow-hidden">
       <div
         ref={containerRef}
         className="relative flex-1 overflow-hidden bg-card"
@@ -107,6 +127,8 @@ export function HtmlViewer({ content, onRefresh, refreshing }: HtmlViewerProps) 
         {!interactMode && (
           <div className="absolute inset-0" style={{ cursor: isDragging ? 'grabbing' : 'grab' }} />
         )}
+      </div>
+        {piiOpen && <SourceView ref={sourceScrollRef} content={content} contentRef={sourceRef} />}
       </div>
     </div>
   );

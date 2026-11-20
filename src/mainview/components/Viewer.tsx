@@ -4,7 +4,8 @@ import { SvgViewer } from './SvgViewer';
 import { HtmlViewer } from './HtmlViewer';
 import { JsonViewer } from './JsonViewer';
 import type { FileType } from '@/types';
-import { FileText, AlertCircle } from 'lucide-react';
+import { FileText, AlertCircle, Save } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 interface ViewerProps {
   filePath: string | null;
@@ -16,9 +17,47 @@ interface ViewerProps {
   tocOpen: boolean;
   onRefresh: () => void;
   refreshing: boolean;
+  // Editing (PII anonymization): replace the content, then save or discard.
+  onEdit: (content: string) => void;
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
 }
 
-export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange, tocOpen, onRefresh, refreshing }: ViewerProps) {
+// Strip shown above the viewer while the open file has unsaved changes.
+function UnsavedBar({ saving, onSave, onDiscard }: { saving: boolean; onSave: () => void; onDiscard: () => void }) {
+  return (
+    <div className="flex items-center gap-2 border-b bg-amber-50 px-4 py-1.5 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+      <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+      <span className="font-medium">Unsaved changes</span>
+      <span className="text-xs opacity-75">Auto-refresh is paused for this file until you save or discard.</span>
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={onDiscard} disabled={saving}>
+          Discard
+        </Button>
+        <Button size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={onSave} disabled={saving} title="Save (Cmd+S / Ctrl+S)">
+          <Save className="h-3.5 w-3.5" />
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function Viewer(props: ViewerProps) {
+  const { dirty, saving, onSave, onDiscard } = props;
+  return (
+    <div className="flex h-full flex-col">
+      {dirty && <UnsavedBar saving={saving} onSave={onSave} onDiscard={onDiscard} />}
+      <div className="min-h-0 flex-1">
+        <ViewerBody {...props} />
+      </div>
+    </div>
+  );
+}
+
+function ViewerBody({ filePath, fileType, content, error, zoom, onZoomChange, tocOpen, onRefresh, refreshing, onEdit }: ViewerProps) {
   if (error) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
@@ -49,7 +88,7 @@ export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange,
   if (fileType === 'mermaid') {
     return (
       <div key={viewerKey} className="h-full">
-        <MermaidViewer content={content} onRefresh={onRefresh} refreshing={refreshing} />
+        <MermaidViewer content={content} onRefresh={onRefresh} refreshing={refreshing} onEdit={onEdit} />
       </div>
     );
   }
@@ -57,7 +96,7 @@ export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange,
   if (fileType === 'svg') {
     return (
       <div key={viewerKey} className="h-full">
-        <SvgViewer content={content} onRefresh={onRefresh} refreshing={refreshing} />
+        <SvgViewer content={content} onRefresh={onRefresh} refreshing={refreshing} onEdit={onEdit} />
       </div>
     );
   }
@@ -65,7 +104,7 @@ export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange,
   if (fileType === 'html') {
     return (
       <div key={viewerKey} className="h-full">
-        <HtmlViewer content={content} onRefresh={onRefresh} refreshing={refreshing} />
+        <HtmlViewer content={content} onRefresh={onRefresh} refreshing={refreshing} onEdit={onEdit} />
       </div>
     );
   }
@@ -79,6 +118,7 @@ export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange,
           onZoomChange={onZoomChange}
           onRefresh={onRefresh}
           refreshing={refreshing}
+          onEdit={onEdit}
         />
       </div>
     );
@@ -94,6 +134,7 @@ export function Viewer({ filePath, fileType, content, error, zoom, onZoomChange,
         tocOpen={tocOpen}
         onRefresh={onRefresh}
         refreshing={refreshing}
+        onEdit={onEdit}
       />
     </div>
   );

@@ -33,7 +33,15 @@ export interface Workspace {
   treeItems: FileTreeItem[];
   selectedFile: string | null;
   fileType: FileType;
+  // Content shown in the viewer; differs from savedContent while there are
+  // unsaved edits (PII anonymization).
   content: string | null;
+  // Content as last read from / written to disk.
+  savedContent: string | null;
   error: string | null;
   stats: { size: number; modified: string } | null;
+}
+
+export function isDirty(ws: Pick<Workspace, 'content' | 'savedContent'> | null | undefined): boolean {
+  return !!ws && ws.content !== null && ws.savedContent !== null && ws.content !== ws.savedContent;
 }

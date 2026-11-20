@@ -16,6 +16,7 @@ import { CodeBlock, hastText } from './CodeBlock';
 import { MarkdownTable } from './MarkdownTable';
 import { RefreshFileButton } from './RefreshFileButton';
 import { SearchBar } from './SearchBar';
+import { PiiBar, PiiToggleButton } from './PiiBar';
 
 interface MarkdownViewerProps {
   content: string;
@@ -25,6 +26,7 @@ interface MarkdownViewerProps {
   tocOpen: boolean;
   onRefresh: () => void;
   refreshing: boolean;
+  onEdit: (content: string) => void;
 }
 
 // localStorage key for the saved scroll position of a given file.
@@ -127,9 +129,10 @@ function MarkdownImage({
   return <img src={resolvedSrc} alt={alt} title={title} />;
 }
 
-export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen, onRefresh, refreshing }: MarkdownViewerProps) {
+export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen, onRefresh, refreshing, onEdit }: MarkdownViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [piiOpen, setPiiOpen] = useState(false);
 
   // Scroll-position persistence. We persist only positions produced by genuine
   // user scrolling — programmatic restores never overwrite the saved value, so
@@ -379,9 +382,23 @@ export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen,
         <div className="mx-1 h-4 w-px bg-border" />
 
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
+        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
 
         <SearchBar contentRef={contentRef} scrollRef={containerRef} onNavigate={markUserScrolled} />
       </div>
+
+      {piiOpen && (
+        <PiiBar
+          content={content}
+          format="text"
+          mode="rendered"
+          contentRef={contentRef}
+          scrollRef={containerRef}
+          onEdit={onEdit}
+          onClose={() => setPiiOpen(false)}
+          onNavigate={markUserScrolled}
+        />
+      )}
 
       {/* Content + table of contents */}
       <div className="flex flex-1 overflow-hidden">

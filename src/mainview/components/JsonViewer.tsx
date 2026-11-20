@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { RefreshFileButton } from './RefreshFileButton';
 import { SearchBar } from './SearchBar';
+import { PiiBar, PiiToggleButton } from './PiiBar';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 type JsonContainer = JsonValue[] | { [key: string]: JsonValue };
@@ -28,6 +29,7 @@ interface JsonViewerProps {
   onZoomChange: (zoom: number) => void;
   onRefresh: () => void;
   refreshing: boolean;
+  onEdit: (content: string) => void;
 }
 
 const ROOT_PATH = '$';
@@ -121,6 +123,28 @@ function pathsToReveal(root: JsonValue, query: string): { path: string; depth: n
   return out;
 }
 
+// The containers enclosing the node at `target` (which must be open for its
+// row to be rendered), outermost first.
+function ancestorsOf(root: JsonValue, target: string): { path: string; depth: number }[] {
+  const out: { path: string; depth: number }[] = [];
+  const visit = (value: JsonValue, path: string, depth: number): boolean => {
+    if (path === target) return true;
+    if (!isContainer(value)) return false;
+    for (const [k, child] of entries(value)) {
+      const cp = childPath(path, k);
+      // Prefix check prunes branches that can't contain the target.
+      if (!target.startsWith(cp)) continue;
+      if (visit(child, cp, depth + 1)) {
+        out.push({ path, depth });
+        return true;
+      }
+    }
+    return false;
+  };
+  visit(root, ROOT_PATH, 0);
+  return out.reverse();
+}
+
 // Containers at depth < defaultDepth are open unless explicitly overridden.
 interface Expansion {
   defaultDepth: number;
@@ -208,6 +232,7 @@ function Row({ depth, children, open, onToggle, value, path, onSubtree }: RowPro
     <div
       className="group relative rounded-sm pr-14 hover:bg-accent/40"
       style={{ paddingLeft: `${indent + GUTTER}em` }}
+      data-json-path={path}
     >
       {onSubtree && (
         <span
@@ -291,7 +316,9 @@ function JsonNode({ label, value, path, depth, isLast }: JsonNodeProps) {
     return (
       <Row depth={depth} value={value} path={path}>
         <KeyLabel label={label} />
-        <span className={cn('whitespace-pre-wrap break-all', primitiveClass(value))}>{primitiveText(value)}</span>
+        <span data-json-value className={cn('whitespace-pre-wrap break-all', primitiveClass(value))}>
+          {primitiveText(value)}
+        </span>
         {comma}
       </Row>
     );
@@ -397,9 +424,10 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing }: JsonViewerProps) {
+export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing, onEdit }: JsonViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [piiOpen, setPiiOpen] = useState(false);
 
   const parsed = useMemo(() => parseJson(content), [content]);
   const root = parsed.value;
@@ -441,6 +469,25 @@ export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing 
         setExpansion((prev) => {
           const closed = nodes.filter((n) => !isOpenIn(prev, n.path, n.depth));
           if (!closed.length) return prev; // no re-render when all are visible
+          const overrides = new Map(prev.overrides);
+          for (const n of closed) overrides.set(n.path, true);
+          return { ...prev, overrides };
+        })
+      );
+    },
+    [root, parsed.error]
+  );
+
+  // Open the nodes enclosing a PII hit so its row is rendered (synchronously,
+  // so the PII bar can locate the row right after).
+  const revealPath = useCallback(
+    (path: string) => {
+      if (parsed.error) return;
+      const nodes = ancestorsOf(root, path);
+      flushSync(() =>
+        setExpansion((prev) => {
+          const closed = nodes.filter((n) => !isOpenIn(prev, n.path, n.depth));
+          if (!closed.length) return prev;
           const overrides = new Map(prev.overrides);
           for (const n of closed) overrides.set(n.path, true);
           return { ...prev, overrides };
@@ -516,9 +563,23 @@ export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing 
         <div className="mx-1 h-4 w-px bg-border" />
 
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
+        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
 
         <SearchBar contentRef={contentRef} scrollRef={containerRef} onQueryChange={revealMatches} />
       </div>
+
+      {piiOpen && (
+        <PiiBar
+          content={content}
+          format="json"
+          mode={parsed.error ? 'source' : 'json'}
+          contentRef={contentRef}
+          scrollRef={containerRef}
+          onEdit={onEdit}
+          onClose={() => setPiiOpen(false)}
+          revealPath={revealPath}
+        />
+      )}
 
       <div ref={containerRef} className="flex-1 overflow-auto p-4" onWheel={handleWheel} style={{ fontSize: `${zoom}px` }}>
         {parsed.error !== null ? (

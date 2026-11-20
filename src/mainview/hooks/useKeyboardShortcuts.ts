@@ -10,6 +10,8 @@ interface KeyboardShortcutsOptions {
   onZoomOut: () => void;
   onZoomReset: () => void;
   onRefresh: () => void;
+  // Save the open file; returns false when there was nothing to save.
+  onSave: () => boolean;
   onCloseTab: () => void;
   onCycleTab: (delta: 1 | -1) => void;
   // Index into the open tabs; -1 means the last tab.
@@ -31,6 +33,7 @@ export function useKeyboardShortcuts({
   onZoomOut,
   onZoomReset,
   onRefresh,
+  onSave,
   onCloseTab,
   onCycleTab,
   onSelectTab,
@@ -50,9 +53,11 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // Find in the open file: Cmd+S / Ctrl+S (and the conventional Cmd+F / Ctrl+F).
+      // Cmd+S / Ctrl+S saves a file with unsaved changes; otherwise it finds in
+      // the open file, like Cmd+F / Ctrl+F.
       if ((ctrlKey || metaKey) && !shiftKey && (lowerKey === 's' || lowerKey === 'f')) {
         event.preventDefault();
+        if (lowerKey === 's' && onSave()) return;
         window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT));
         return;
       }
@@ -121,6 +126,7 @@ export function useKeyboardShortcuts({
     onZoomOut,
     onZoomReset,
     onRefresh,
+    onSave,
     onCloseTab,
     onCycleTab,
     onSelectTab,

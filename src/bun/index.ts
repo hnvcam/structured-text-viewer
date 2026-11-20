@@ -252,6 +252,107 @@ function bsonToJson(filePath: string): string {
   return EJSON.stringify(docs.length === 1 ? docs[0] : docs, undefined, 2, { relaxed: true });
 }
 
+function readBsonDocs(filePath: string): unknown[] {
+  const buf = fs.readFileSync(filePath);
+  const docs: unknown[] = [];
+  let offset = 0;
+  while (offset < buf.length) {
+    if (buf.length - offset < 5) throw new Error(`Truncated BSON document at byte ${offset}`);
+    const size = buf.readInt32LE(offset);
+    if (size < 5 || offset + size > buf.length) {
+      throw new Error(`Invalid BSON document length ${size} at byte ${offset}`);
+    }
+    // promoteValues: false keeps Int32/Double/Long wrappers, so re-serializing
+    // reproduces every value's original BSON type byte for byte.
+    docs.push(BSON.deserialize(buf.subarray(offset, offset + size), { promoteValues: false }));
+    offset += size;
+  }
+  if (docs.length === 0) throw new Error("Empty BSON file");
+  return docs;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
+}
+
+// Apply the difference between two Extended JSON views (`before` -> `after`)
+// to the typed BSON value at container[key]. Unchanged values keep their
+// exact BSON types; changed leaves are decoded from canonical Extended JSON.
+function applyJsonDiff(container: Record<string | number, unknown>, key: string | number, before: unknown, after: unknown): void {
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
+  const target = container[key];
+  if (Array.isArray(target) && Array.isArray(before) && Array.isArray(after)) {
+    if (target.length !== before.length || before.length !== after.length) {
+      throw new Error("The document structure changed (array length differs)");
+    }
+    for (let i = 0; i < after.length; i++) {
+      applyJsonDiff(target as unknown as Record<number, unknown>, i, before[i], after[i]);
+    }
+    return;
+  }
+  if (isPlainObject(target) && isPlainObject(before) && isPlainObject(after)) {
+    const keys = Object.keys(after);
+    if (keys.length !== Object.keys(before).length || keys.some((k) => !(k in before) || !(k in target))) {
+      throw new Error("The document structure changed (keys differ)");
+    }
+    for (const k of keys) applyJsonDiff(target, k, before[k], after[k]);
+    return;
+  }
+  container[key] = EJSON.deserialize(after as never, { relaxed: false });
+}
+
+// Re-encode a BSON file with the edits made to its Extended JSON view.
+function editedBson(filePath: string, baseContent: string, content: string): Buffer {
+  const docs = readBsonDocs(filePath);
+  const holder: Record<string, unknown> = { root: docs.length === 1 ? docs[0] : docs };
+  applyJsonDiff(holder, "root", JSON.parse(baseContent), JSON.parse(content));
+  const out = docs.length === 1 ? [holder.root] : (holder.root as unknown[]);
+  return Buffer.concat(out.map((d) => BSON.serialize(d as Record<string, unknown>)));
+}
+
+function isBsonPath(filePath: string): boolean {
+  return filePath.toLowerCase().endsWith(".bson");
+}
+
+// The file's content as the viewer shows it (BSON decoded to Extended JSON).
+function readViewContent(filePath: string): string {
+  return isBsonPath(filePath) ? bsonToJson(filePath) : fs.readFileSync(filePath, "utf-8");
+}
+
+function saveFile(
+  filePath: string,
+  baseContent: string,
+  content: string,
+  force: boolean
+): { content?: string; conflict?: "changed" | "missing"; error?: string } {
+  let current: string | null;
+  try {
+    current = readViewContent(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { error: `Failed to read the file before saving: ${(error as Error).message}` };
+    }
+    current = null;
+  }
+  if (!force) {
+    if (current === null) return { conflict: "missing" };
+    if (current !== baseContent) return { conflict: "changed" };
+  }
+  try {
+    if (isBsonPath(filePath)) {
+      if (current === null) return { error: "The BSON file no longer exists, so the edits can't be applied to it." };
+      // On a forced save the edits are applied onto the file as it is now.
+      fs.writeFileSync(filePath, editedBson(filePath, baseContent, content));
+      return { content: bsonToJson(filePath) };
+    }
+    // Written in place, so permissions, links and extended attributes are kept.
+    fs.writeFileSync(filePath, content, "utf-8");
+    return { content };
+  } catch (error) {
+    return { error: `Failed to save: ${(error as Error).message}` };
+  }
+}
+
 const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function scanDirectory(dirPath: string): FileTreeItem[] {
@@ -320,6 +421,7 @@ const rpc = BrowserView.defineRPC<AppRPC>({
           return { content: "", error: `Failed to read file: ${(error as Error).message}` };
         }
       },
+      saveFile: ({ filePath, baseContent, content, force }) => saveFile(filePath, baseContent, content, !!force),
       getFileStats: ({ filePath }) => {
         try {
           const stats = fs.statSync(filePath);
