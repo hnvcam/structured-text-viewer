@@ -93,6 +93,8 @@ nohup ~/.local/opt/structured-text-viewer/bin/launcher >/dev/null 2>&1 &
 | `getExpandedState` | `{}` | `Record<string, boolean>` |
 | `setExpandedState` | `{ state }` | `void` |
 | `resolveImage` | `{ markdownPath, src }` | `{ dataUrl?, error? }` |
+| `getHiddenFolders` | `{}` | `string[]` — folders moved to the sidebar's "Hidden" section |
+| `setHiddenFolders` | `{ folders }` | `void` |
 | `getFontSize` | `{}` | `number \| null` |
 | `setFontSize` | `{ size }` | `void` |
 

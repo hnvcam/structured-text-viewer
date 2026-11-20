@@ -8,7 +8,7 @@ import { useTheme } from './hooks/useTheme';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { FileTreeItem, ViewableFileType, Workspace } from './types';
 import { rpc } from './rpcClient';
-import { isWithin, pathKey, samePath } from './lib/paths';
+import { isWithin, parentPath, pathKey, samePath } from './lib/paths';
 
 const DEFAULT_ZOOM = 16;
 const MIN_ZOOM = 10;
@@ -33,14 +33,26 @@ function withChildren(tree: FileTreeItem[], folderPath: string, children: FileTr
 }
 
 // Scan a folder plus every expanded folder beneath it, so trees reopen with
-// their expanded folders already populated. Parents are scanned before
-// children (shorter paths first) so each one has somewhere to attach.
-async function buildTree(dirPath: string, expanded: Record<string, boolean>): Promise<FileTreeItem[]> {
+// their expanded folders already populated. The folders containing hidden
+// folders are scanned too, so the hidden section can always find them.
+// Parents are scanned before children (shorter paths first) so each one has
+// somewhere to attach.
+async function buildTree(
+  dirPath: string,
+  expanded: Record<string, boolean>,
+  hidden: string[] = []
+): Promise<FileTreeItem[]> {
   let tree = await rpc.request.scanDirectory({ dirPath });
-  const openDirs = Object.entries(expanded)
-    .filter(([p, open]) => open && isWithin(p, dirPath) && !samePath(p, dirPath))
-    .map(([p]) => p)
-    .sort((a, b) => a.length - b.length);
+  const below = (p: string) => isWithin(p, dirPath) && !samePath(p, dirPath);
+  const dirs = new Map<string, string>();
+  for (const [p, open] of Object.entries(expanded)) {
+    if (open && below(p)) dirs.set(pathKey(p), p);
+  }
+  for (const h of hidden) {
+    if (!below(h)) continue;
+    for (let p = parentPath(h); below(p); p = parentPath(p)) dirs.set(pathKey(p), p);
+  }
+  const openDirs = [...dirs.values()].sort((a, b) => a.length - b.length);
   for (const sub of openDirs) {
     tree = withChildren(tree, sub, await rpc.request.scanDirectory({ dirPath: sub }));
   }
@@ -57,6 +69,11 @@ function App() {
   // Folder expansion, keyed by absolute path — shared by every tab's tree.
   const [expandedState, setExpandedState] = useState<Record<string, boolean>>({});
   const prevExpandedStateRef = useRef<Record<string, boolean>>({});
+  // Folders hidden from the main tree (absolute paths), shown in the
+  // sidebar's collapsible "Hidden" section instead.
+  const [hiddenFolders, setHiddenFolders] = useState<string[]>([]);
+  const hiddenFoldersRef = useRef<string[]>([]);
+  hiddenFoldersRef.current = hiddenFolders;
   // Don't save the tab list until the saved one has been restored.
   const workspacesLoadedRef = useRef(false);
 
@@ -106,12 +123,15 @@ function App() {
   useEffect(() => {
     const restore = async () => {
       try {
-        const [{ directories, active: savedActive }, expanded] = await Promise.all([
+        const [{ directories, active: savedActive }, expanded, hidden] = await Promise.all([
           rpc.request.getWorkspaces({}),
           rpc.request.getExpandedState({}),
+          rpc.request.getHiddenFolders({}),
         ]);
+        hiddenFoldersRef.current = hidden;
+        setHiddenFolders(hidden);
         const restored = await Promise.all(
-          directories.map(async (dirPath) => newWorkspace(dirPath, await buildTree(dirPath, expanded)))
+          directories.map(async (dirPath) => newWorkspace(dirPath, await buildTree(dirPath, expanded, hidden)))
         );
         setExpandedState(expanded);
         prevExpandedStateRef.current = { ...expanded };
@@ -180,7 +200,7 @@ function App() {
       setActiveDir(existing.dirPath);
       return;
     }
-    const tree = await buildTree(dirPath, prevExpandedStateRef.current);
+    const tree = await buildTree(dirPath, prevExpandedStateRef.current, hiddenFoldersRef.current);
     setWorkspaces((prev) =>
       prev.some((w) => samePath(w.dirPath, dirPath)) ? prev : [...prev, newWorkspace(dirPath, tree)]
     );
@@ -261,7 +281,7 @@ function App() {
   // whose tree contains it.
   const scanDirPath = useCallback(async (dirPath: string, expanded: Record<string, boolean>) => {
     try {
-      const children = await buildTree(dirPath, expanded);
+      const children = await buildTree(dirPath, expanded, hiddenFoldersRef.current);
       setWorkspaces((prev) =>
         prev.map((ws) =>
           isWithin(dirPath, ws.dirPath) && !samePath(dirPath, ws.dirPath)
@@ -279,7 +299,7 @@ function App() {
     const dirPath = activeDirRef.current;
     if (!dirPath) return;
     try {
-      const tree = await buildTree(dirPath, prevExpandedStateRef.current);
+      const tree = await buildTree(dirPath, prevExpandedStateRef.current, hiddenFoldersRef.current);
       updateWorkspace(dirPath, { treeItems: tree });
     } catch (error) {
       console.error('Failed to refresh directory:', error);
@@ -303,7 +323,7 @@ function App() {
         // this result rather than overwrite the tree they just changed.
         try {
           const expandedAtStart = prevExpandedStateRef.current;
-          const tree = await buildTree(dirPath, expandedAtStart);
+          const tree = await buildTree(dirPath, expandedAtStart, hiddenFoldersRef.current);
           const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
           if (
             !cancelled && ws && prevExpandedStateRef.current === expandedAtStart &&
@@ -375,6 +395,25 @@ function App() {
     }
   }, [scanDirPath]);
 
+  // Hide a folder from the main tree, or bring it back.
+  const updateHiddenFolders = useCallback((next: string[]) => {
+    hiddenFoldersRef.current = next;
+    setHiddenFolders(next);
+    rpc.request.setHiddenFolders({ folders: next }).catch((error) =>
+      console.error('Failed to save hidden folders:', error)
+    );
+  }, []);
+
+  const handleHideFolder = useCallback((folderPath: string) => {
+    const current = hiddenFoldersRef.current;
+    if (current.some((p) => samePath(p, folderPath))) return;
+    updateHiddenFolders([...current, folderPath]);
+  }, [updateHiddenFolders]);
+
+  const handleUnhideFolder = useCallback((folderPath: string) => {
+    updateHiddenFolders(hiddenFoldersRef.current.filter((p) => !samePath(p, folderPath)));
+  }, [updateHiddenFolders]);
+
   // Keyboard shortcuts
   useKeyboardShortcuts({
     onToggleSidebar: () => setSidebarOpen((prev) => !prev),
@@ -412,6 +451,9 @@ function App() {
           workspaces={workspaces}
           activeDir={activeDir}
           expandedState={expandedState}
+          hiddenFolders={hiddenFolders}
+          onHideFolder={handleHideFolder}
+          onUnhideFolder={handleUnhideFolder}
           onBrowse={handleBrowseDirectory}
           onRefresh={handleRefreshDirectory}
           onSelectFile={handleSelectFile}

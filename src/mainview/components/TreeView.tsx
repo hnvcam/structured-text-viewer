@@ -1,8 +1,19 @@
 import { Tree, NodeApi, TreeApi } from 'react-arborist';
-import { FileText, FileCode, FileImage, FileJson, ChevronRight, FolderOpen, Globe } from 'lucide-react';
+import { FileText, FileCode, FileImage, FileJson, ChevronRight, FolderOpen, Globe, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FileTreeItem, ViewableFileType } from '@/types';
-import { useCallback, useRef, useState, useEffect } from 'react';
+import { useCallback, useRef, useState, useEffect, createContext, useContext } from 'react';
+
+// A per-folder action shown as a button when hovering a folder row.
+export interface FolderAction {
+  kind: 'hide' | 'unhide';
+  // Only offer the action on top-level rows of this tree.
+  rootsOnly?: boolean;
+  onAction: (folderPath: string) => void;
+}
+
+// Rows are rendered by react-arborist, so they get the action via context.
+const FolderActionContext = createContext<FolderAction | undefined>(undefined);
 
 interface TreeViewProps {
   items: FileTreeItem[];
@@ -10,6 +21,7 @@ interface TreeViewProps {
   onSelectFile: (path: string, type: ViewableFileType) => void;
   expandedState: Record<string, boolean>;
   onExpandStateChange: (state: Record<string, boolean>) => void;
+  folderAction?: FolderAction;
 }
 
 type TreeNode = FileTreeItem;
@@ -42,13 +54,16 @@ function TreeNodeComponent({ node, style, dragHandle }: RowProps) {
   const isFolder = data.type === 'folder';
   const isSelected = node.isSelected;
   const isExpanded = node.isOpen;
+  const folderAction = useContext(FolderActionContext);
+  const showAction = isFolder && !!folderAction && (!folderAction.rootsOnly || node.level === 0);
+  const ActionIcon = folderAction?.kind === 'unhide' ? Eye : EyeOff;
 
   return (
     <div
       ref={dragHandle as React.Ref<HTMLDivElement>}
       style={style}
       className={cn(
-        'flex items-center gap-1.5 px-2 py-1 cursor-pointer hover:bg-accent',
+        'group flex items-center gap-1.5 px-2 py-1 cursor-pointer hover:bg-accent',
         isSelected && 'bg-accent'
       )}
       onClick={(e) => {
@@ -72,7 +87,20 @@ function TreeNodeComponent({ node, style, dragHandle }: RowProps) {
         <ChevronRight className="h-3 w-3 text-muted-foreground" />
       </div>
       <FileIcon type={data.type} />
-      <span className="truncate text-sm">{data.name}</span>
+      <span className="truncate text-sm" title={data.path}>{data.name}</span>
+      {showAction && (
+        <button
+          type="button"
+          className="ml-auto flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover:opacity-100"
+          title={folderAction.kind === 'unhide' ? 'Unhide folder' : 'Hide folder'}
+          onClick={(e) => {
+            e.stopPropagation();
+            folderAction.onAction(data.path);
+          }}
+        >
+          <ActionIcon className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }
@@ -83,6 +111,7 @@ export function TreeView({
   onSelectFile,
   expandedState,
   onExpandStateChange,
+  folderAction,
 }: TreeViewProps) {
   const treeRef = useRef<TreeApi<TreeNode>>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -179,7 +208,8 @@ export function TreeView({
   }, [expandedState]);
 
   return (
-    <div ref={containerRef} className="flex-1 w/full">
+    <FolderActionContext.Provider value={folderAction}>
+    <div ref={containerRef} className="flex-1 w-full">
       {/* feed the filtered state to the tree initially, and keep it updated via effect */}
       <Tree<TreeNode>
         ref={treeRef}
@@ -199,5 +229,6 @@ export function TreeView({
         {TreeNodeComponent}
       </Tree>
     </div>
+    </FolderActionContext.Provider>
   );
 }

@@ -47,6 +47,7 @@ const EXPANDED_STATE_KEY = "expandedState";
 const FONT_SIZE_KEY = "fontSize";
 const OPEN_DIRS_KEY = "openDirectories";
 const ACTIVE_DIR_KEY = "activeDirectory";
+const HIDDEN_FOLDERS_KEY = "hiddenFolders";
 
 function ensureConfigDir(): void {
   if (!fs.existsSync(CONFIG_DIR)) {
@@ -149,6 +150,17 @@ function setExpandedState(state: Record<string, boolean>): void {
   saveStore(store);
 }
 
+function getHiddenFolders(): string[] {
+  const value = loadStore()[HIDDEN_FOLDERS_KEY];
+  return Array.isArray(value) ? value.filter((d): d is string => typeof d === "string") : [];
+}
+
+function setHiddenFolders(folders: string[]): void {
+  const store = loadStore();
+  store[HIDDEN_FOLDERS_KEY] = folders;
+  saveStore(store);
+}
+
 function getFontSize(): number | null {
   const value = loadStore()[FONT_SIZE_KEY];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -240,12 +252,18 @@ function bsonToJson(filePath: string): string {
   return EJSON.stringify(docs.length === 1 ? docs[0] : docs, undefined, 2, { relaxed: true });
 }
 
+const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 function scanDirectory(dirPath: string): FileTreeItem[] {
   const result: FileTreeItem[] = [];
   try {
     if (!fs.existsSync(dirPath)) return result;
 
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    // Folders first, then files, each sorted by name (case-insensitive,
+    // numbers in natural order so "file2" comes before "file10").
+    const entries = fs
+      .readdirSync(dirPath, { withFileTypes: true })
+      .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
     for (const entry of entries) {
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
@@ -314,6 +332,8 @@ const rpc = BrowserView.defineRPC<AppRPC>({
       openExternal: ({ url }) => { Utils.openExternal(url); },
       getExpandedState: () => getExpandedState(),
       setExpandedState: ({ state }) => { setExpandedState(state); },
+      getHiddenFolders: () => getHiddenFolders(),
+      setHiddenFolders: ({ folders }) => { setHiddenFolders(folders); },
       getFontSize: () => getFontSize(),
       setFontSize: ({ size }) => { setFontSize(size); },
       resolveImage: ({ markdownPath, src }) => resolveImage(markdownPath, src),
