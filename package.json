@@ -13,6 +13,7 @@
     "build:win": "vite build && electrobun build --env=stable",
     "build:linux": "vite build && electrobun build --env=stable",
     "typecheck": "tsc --noEmit",
+    "test:pii": "bun scripts/check-pii-samples.ts",
     "build:mac": "vite build && electrobun build --env=stable"
   },
   "dependencies": {

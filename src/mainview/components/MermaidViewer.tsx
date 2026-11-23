@@ -3,7 +3,7 @@ import { renderMermaid } from '@/lib/mermaid';
 import { useIsDark } from '@/hooks/useIsDark';
 import { Button } from '@/components/ui/button';
 import { RefreshFileButton } from './RefreshFileButton';
-import { PiiBar, PiiToggleButton, SourceView } from './PiiBar';
+import { PiiBar, PiiToggleButton, usePiiScan, SourceView } from './PiiBar';
 import { ZoomIn, ZoomOut, RotateCcw, Minimize, Hand } from 'lucide-react';
 
 interface MermaidViewerProps {
@@ -17,6 +17,7 @@ export function MermaidViewer({ content, onRefresh, refreshing, onEdit }: Mermai
   const dark = useIsDark();
   const containerRef = useRef<HTMLDivElement>(null);
   const [piiOpen, setPiiOpen] = useState(false);
+  const pii = usePiiScan(content, 'text');
   const sourceScrollRef = useRef<HTMLDivElement>(null);
   const sourceRef = useRef<HTMLPreElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -198,7 +199,7 @@ export function MermaidViewer({ content, onRefresh, refreshing, onEdit }: Mermai
         </Button>
         <div className="mx-1 h-4 w-px bg-border" />
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
-        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
+        <PiiToggleButton active={piiOpen} count={pii.count} onClick={() => setPiiOpen((v) => !v)} />
         <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
           <Hand className="h-4 w-4" />
           <span>Drag to pan</span>
@@ -209,7 +210,7 @@ export function MermaidViewer({ content, onRefresh, refreshing, onEdit }: Mermai
       {piiOpen && (
         <PiiBar
           content={content}
-          format="text"
+          hits={pii.hits}
           mode="source"
           contentRef={sourceRef}
           scrollRef={sourceScrollRef}

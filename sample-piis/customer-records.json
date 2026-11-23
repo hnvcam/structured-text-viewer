@@ -1,0 +1,30 @@
+{
+  "customers": [
+    {
+      "id": 1,
+      "firstName": "Maria",
+      "lastName": "Garcia",
+      "dateOfBirth": "1985-04-12",
+      "email": "maria.garcia@example.com",
+      "phone": "+34 612 345 678",
+      "iban": "NL91ABNA0417164300",
+      "card": {
+        "cardNumber": "4111 1111 1111 1111",
+        "holderName": "Maria Garcia"
+      },
+      "billingAddress": {
+        "name": "Maria Garcia",
+        "addressLine1": "Calle Mayor 10",
+        "postcode": "28013"
+      },
+      "lastLoginIp": "81.2.69.142"
+    }
+  ],
+  "service": {
+    "name": "orders-api",
+    "driver": {
+      "name": "postgres"
+    },
+    "username": "svc_orders"
+  }
+}

@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { RefreshFileButton } from './RefreshFileButton';
 import { SearchBar } from './SearchBar';
-import { PiiBar, PiiToggleButton } from './PiiBar';
+import { PiiBar, PiiToggleButton, usePiiScan } from './PiiBar';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 type JsonContainer = JsonValue[] | { [key: string]: JsonValue };
@@ -428,6 +428,7 @@ export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing,
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [piiOpen, setPiiOpen] = useState(false);
+  const pii = usePiiScan(content, 'json');
 
   const parsed = useMemo(() => parseJson(content), [content]);
   const root = parsed.value;
@@ -563,7 +564,7 @@ export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing,
         <div className="mx-1 h-4 w-px bg-border" />
 
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
-        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
+        <PiiToggleButton active={piiOpen} count={pii.count} onClick={() => setPiiOpen((v) => !v)} />
 
         <SearchBar contentRef={contentRef} scrollRef={containerRef} onQueryChange={revealMatches} />
       </div>
@@ -571,7 +572,7 @@ export function JsonViewer({ content, zoom, onZoomChange, onRefresh, refreshing,
       {piiOpen && (
         <PiiBar
           content={content}
-          format="json"
+          hits={pii.hits}
           mode={parsed.error ? 'source' : 'json'}
           contentRef={contentRef}
           scrollRef={containerRef}

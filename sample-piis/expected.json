@@ -1,0 +1,19 @@
+{
+  "//": "Per sample: 'pii' = values that must be detected (decoded, as the PII bar shows them); 'notPii' = values that must not be. Every sample must also have at least one hit and come back clean (0 hits, still valid JSON) after 'Anonymize all'. Files not listed here only get those two checks. Run: bun run test:pii",
+  "sqs-event-nested-json.json": {
+    "pii": ["Pieter de Vries", "Kerkstraat 12", "Apt 3B", "3511 AB", "pieter.devries@example.com", "+31 6 12345678"],
+    "notPii": ["EUTEST1", "10000001", "SKU-TEST-0001", "1788196030075"]
+  },
+  "sns-in-sqs-double-escaped.json": {
+    "pii": ["Anna Schmidt", "Hauptstrasse 5", "10115", "Jonas Weber", "jonas.weber@example.org"],
+    "notPii": ["ORD-0001", "orders"]
+  },
+  "customer-records.json": {
+    "pii": ["Maria", "Garcia", "1985-04-12", "maria.garcia@example.com", "+34 612 345 678", "NL91ABNA0417164300", "4111 1111 1111 1111", "Maria Garcia", "Calle Mayor 10", "28013", "81.2.69.142"],
+    "notPii": ["orders-api", "postgres", "svc_orders"]
+  },
+  "contacts.md": {
+    "pii": ["john.smith@example.com", "+1 (415) 555-0132", "John Smith", "1979-02-28", "123-45-6789", "Emma Brown", "emma.brown@example.net", "+44 20 7946 0958", "Sofia Rossi", "Via Roma 22", "Lucas Martin", "12 Rue de Rivoli"],
+    "notPii": ["2026-11-20 10:15:02"]
+  }
+}

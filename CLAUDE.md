@@ -20,7 +20,7 @@ src/
     components/         — TitleBar, Sidebar, TreeView, Viewer, MarkdownViewer, MermaidViewer, JsonViewer (.json/.jsonp; .bson decoded to Extended JSON in bun readFile), StatusBar, PiiBar (PII review/anonymize), ConfirmDialog
     hooks/              — useTheme, useKeyboardShortcuts
     lib/utils.ts        — cn() (clsx + tailwind-merge)
-    lib/pii.ts          — PII detection (patterns + validators + key/label/table context) and masking, on source text
+    lib/pii.ts          — PII detection (patterns + validators + key/label/table context, incl. key/value pairs nested in escaped JSON / Python-repr strings) and masking, on source text
     lib/piiLocate.ts    — maps PII hits (source offsets) to DOM Ranges per viewer (rendered / json / source)
     lib/textSearch.ts   — DOM text index + CSS Custom Highlight channels ('search', 'pii')
     types/index.ts      — FileTreeItem, FileStats, AppState
@@ -30,6 +30,8 @@ vite.config.ts          — Vite config (root: src/mainview, outDir: dist/)
 electrobun.config.ts    — Electrobun build config (copies dist/ → views/)
 tailwind.config.js      — Tailwind (content: src/mainview/**)
 tsconfig.json           — TS config (@/* → src/mainview/*)
+sample-piis/            — synthetic PII sample files + expected.json (what must / must not be detected)
+scripts/check-pii-samples.ts — `bun run test:pii`: checks every sample against expected.json
 ```
 
 ## Build
@@ -39,7 +41,12 @@ bun run dev:hmr      # Vite HMR + electrobun dev concurrently
 bun run build:win    # vite build + electrobun build --env=stable (produces installer)
 bun run build:mac    # same, on macOS → build/stable-macos-arm64/*.app + artifacts/*.dmg (unsigned)
 bun run typecheck    # tsc --noEmit
+bun run test:pii     # PII detection regression check over sample-piis/
 ```
+
+## PII
+- Every viewer runs `usePiiScan(content, format)` (PiiBar.tsx) on open/refresh/edit; the toolbar PII button turns red with the hit count when anything is found.
+- When detection misses something (or flags a non-PII value), add a synthetic sample to `sample-piis/` and list the values under `pii` / `notPii` in `expected.json`, then make `bun run test:pii` pass. Never put real personal data in samples.
 
 ## After every change: rebuild AND install locally (required)
 The user runs the installed app, not the dev build — a fix is not done until it's installed.

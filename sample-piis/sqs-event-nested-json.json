@@ -1,0 +1,12 @@
+[
+    {
+        "@timestamp": "2026-08-31 17:07:10.088",
+        "@message": {
+            "event": "Zappa Event: {'Records': [{'messageId': '00000000-0000-4000-8000-000000000001', 'receiptHandle': 'AQEBexampleHandle==', 'body': '{\"warehouseId\":\"EUTEST1\",\"returnId\":\"10000001\",\"returnType\":\"B2C\",\"status\":\"COMPLETED\",\"creationDateTime\":\"2026-07-20T19:58:52+02:00\",\"returnTrackingNumber\":\"-\",\"currency\":\"EUR\",\"sender\":{\"id\":\"1000000001\",\"name\":\"Pieter de Vries\",\"address1\":\"Kerkstraat 12\",\"address2\":\"Apt 3B\",\"city\":\"Utrecht\",\"postalCode\":\"3511 AB\",\"country\":\"NL\",\"email\":\"pieter.devries@example.com\",\"phone\":\"+31 6 12345678\"},\"lines\":[{\"lineId\":1,\"skuId\":\"SKU-TEST-0001\",\"quantityShipped\":1,\"customsValue\":0.12,\"recordId\":\"10000001-1-SKU-TEST-0001\"}],\"formattedDate\":\"07/22/2026 9:14 PM\"}', 'attributes': {'ApproximateReceiveCount': '1', 'SentTimestamp': '1788196030075'}, 'messageAttributes': {}, 'eventSource': 'aws:sqs', 'eventSourceARN': 'arn:aws:sqs:eu-west-1:000000000000:ExampleQueue', 'awsRegion': 'eu-west-1'}]}",
+            "_record": "<LogRecord: handler, 10, /var/task/handler.py, 399, \"Zappa Event: {'Records': [{'messageId': '00000000-0000-4000-8000-000000000001', 'receiptHandle': 'AQEBexampleHandle==', 'body': '{\"warehouseId\":\"EUTEST1\",\"returnId\":\"10000001\",\"returnType\":\"B2C\",\"status\":\"COMPLETED\",\"creationDateTime\":\"2026-07-20T19:58:52+02:00\",\"returnTrackingNumber\":\"-\",\"currency\":\"EUR\",\"sender\":{\"id\":\"1000000001\",\"name\":\"Pieter de Vries\",\"address1\":\"Kerkstraat 12\",\"address2\":\"Apt 3B\",\"city\":\"Utrecht\",\"postalCode\":\"3511 AB\",\"country\":\"NL\",\"email\":\"pieter.devries@example.com\",\"phone\":\"+31 6 12345678\"},\"lines\":[{\"lineId\":1,\"skuId\":\"SKU-TEST-0001\",\"quantityShipped\":1,\"customsValue\":0.12,\"recordId\":\"10000001-1-SKU-TEST-0001\"}],\"formattedDate\":\"07/22/2026 9:14 PM\"}', 'attributes': {'ApproximateReceiveCount': '1', 'SentTimestamp': '1788196030075'}, 'messageAttributes': {}, 'eventSource': 'aws:sqs', 'eventSourceARN': 'arn:aws:sqs:eu-west-1:000000000000:ExampleQueue', 'awsRegion': 'eu-west-1'}]}\">",
+            "filename": "handler.py",
+            "func_name": "lambda_handler",
+            "lineno": 399
+        }
+    }
+]

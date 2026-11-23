@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import { forwardRef, useCallback, useEffect, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, EyeOff, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -6,18 +6,49 @@ import { applyHits, detectPii, PII_LABELS, type PiiFormat, type PiiHit, type Pii
 import { locateHits, type PiiLocateMode } from '@/lib/piiLocate';
 import { clearHighlights, paintRanges, scrollRangeIntoView } from '@/lib/textSearch';
 
-// Toolbar button that opens/closes the PII review bar.
-export function PiiToggleButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+export interface PiiScan {
+  // Hits for the current content, or null while it's being scanned.
+  hits: PiiHit[] | null;
+  // Number of hits from the latest finished scan (kept while rescanning, so
+  // the toolbar button doesn't flicker on refresh).
+  count: number | null;
+}
+
+// Scans the file for PII whenever its content changes — on open, refresh and
+// edits — outside the render so the file shows first.
+export function usePiiScan(content: string, format: PiiFormat): PiiScan {
+  const [scan, setScan] = useState<{ content: string; format: PiiFormat; hits: PiiHit[] } | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setScan({ content, format, hits: detectPii(content, format) }), 0);
+    return () => clearTimeout(t);
+  }, [content, format]);
+  const fresh = scan && scan.content === content && scan.format === format;
+  return { hits: fresh ? scan.hits : null, count: scan ? scan.hits.length : null };
+}
+
+// Toolbar button that opens/closes the PII review bar; red with the number of
+// hits when the file contains personal data.
+export function PiiToggleButton({ active, count, onClick }: { active: boolean; count: number | null; onClick: () => void }) {
+  const found = !!count;
   return (
     <Button
-      variant={active ? 'default' : 'outline'}
+      variant={found ? 'destructive' : active ? 'default' : 'outline'}
       size="sm"
-      className="h-8 gap-1.5 px-3 text-xs"
+      className={cn('h-8 gap-1.5 px-3 text-xs', found && active && 'ring-2 ring-red-400/60 ring-offset-1 ring-offset-background')}
       onClick={onClick}
-      title={active ? 'Close PII review' : 'Find personal data (PII) in this file'}
+      title={
+        active
+          ? 'Close PII review'
+          : found
+            ? `${count} personal data value${count === 1 ? '' : 's'} (PII) found — click to review`
+            : count === 0
+              ? 'No personal data (PII) found'
+              : 'Find personal data (PII) in this file'
+      }
     >
-      <ShieldAlert className="h-3.5 w-3.5" />
+      {found ? <ShieldAlert className="h-3.5 w-3.5" /> : <ShieldCheck className="h-3.5 w-3.5" />}
       PII
+      {found && <span className="tabular-nums">{count}</span>}
     </Button>
   );
 }
@@ -39,7 +70,8 @@ export const SourceView = forwardRef<HTMLDivElement, { content: string; contentR
 
 interface PiiBarProps {
   content: string;
-  format: PiiFormat;
+  // From usePiiScan: null while the current content is being scanned.
+  hits: PiiHit[] | null;
   mode: PiiLocateMode;
   // Element holding the displayed content, and the scroll container around it.
   contentRef: RefObject<HTMLElement | null>;
@@ -62,8 +94,11 @@ function summarize(hits: PiiHit[]): string {
 
 // Review bar shown under a viewer's toolbar: highlights every PII hit, steps
 // through them (F8 / Shift+F8) and masks one or all of them in the content.
-export function PiiBar({ content, format, mode, contentRef, scrollRef, onEdit, onClose, revealPath, onNavigate }: PiiBarProps) {
-  const hits = useMemo(() => detectPii(content, format), [content, format]);
+const NO_HITS: PiiHit[] = [];
+
+export function PiiBar({ content, hits: scanned, mode, contentRef, scrollRef, onEdit, onClose, revealPath, onNavigate }: PiiBarProps) {
+  const scanning = scanned === null;
+  const hits = scanned ?? NO_HITS;
   const [current, setCurrent] = useState(0);
   const [ranges, setRanges] = useState<(Range | null)[]>([]);
   // Set when the current hit should be brought into view (opening the bar,
@@ -160,7 +195,9 @@ export function PiiBar({ content, format, mode, contentRef, scrollRef, onEdit, o
 
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-2 border-b bg-red-50/70 px-4 py-1.5 text-sm dark:bg-red-950/30">
-      {hits.length === 0 ? (
+      {scanning ? (
+        <span className="text-muted-foreground">Scanning for personal data…</span>
+      ) : hits.length === 0 ? (
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           No personal data found
@@ -228,7 +265,7 @@ export function PiiBar({ content, format, mode, contentRef, scrollRef, onEdit, o
       <button
         type="button"
         onClick={onClose}
-        className={cn('rounded-sm p-0.5 text-muted-foreground hover:text-foreground', hits.length === 0 && 'ml-auto')}
+        className={cn('rounded-sm p-0.5 text-muted-foreground hover:text-foreground', (scanning || hits.length === 0) && 'ml-auto')}
         title="Close PII review"
         aria-label="Close PII review"
       >

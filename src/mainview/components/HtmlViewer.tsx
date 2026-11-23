@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { RefreshFileButton } from './RefreshFileButton';
-import { PiiBar, PiiToggleButton, SourceView } from './PiiBar';
+import { PiiBar, PiiToggleButton, usePiiScan, SourceView } from './PiiBar';
 import { ZoomIn, ZoomOut, RotateCcw, Hand, MousePointer } from 'lucide-react';
 
 interface HtmlViewerProps {
@@ -14,6 +14,7 @@ interface HtmlViewerProps {
 export function HtmlViewer({ content, onRefresh, refreshing, onEdit }: HtmlViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [piiOpen, setPiiOpen] = useState(false);
+  const pii = usePiiScan(content, 'text');
   const sourceScrollRef = useRef<HTMLDivElement>(null);
   const sourceRef = useRef<HTMLPreElement>(null);
   const [scale, setScale] = useState(1);
@@ -69,7 +70,7 @@ export function HtmlViewer({ content, onRefresh, refreshing, onEdit }: HtmlViewe
         </Button>
         <div className="mx-1 h-4 w-px bg-border" />
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
-        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
+        <PiiToggleButton active={piiOpen} count={pii.count} onClick={() => setPiiOpen((v) => !v)} />
         <div className="ml-2 h-4 w-px bg-border" />
         <Button
           variant={interactMode ? 'default' : 'outline'}
@@ -89,7 +90,7 @@ export function HtmlViewer({ content, onRefresh, refreshing, onEdit }: HtmlViewe
       {piiOpen && (
         <PiiBar
           content={content}
-          format="text"
+          hits={pii.hits}
           mode="source"
           contentRef={sourceRef}
           scrollRef={sourceScrollRef}

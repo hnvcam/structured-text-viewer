@@ -16,7 +16,7 @@ import { CodeBlock, hastText } from './CodeBlock';
 import { MarkdownTable } from './MarkdownTable';
 import { RefreshFileButton } from './RefreshFileButton';
 import { SearchBar } from './SearchBar';
-import { PiiBar, PiiToggleButton } from './PiiBar';
+import { PiiBar, PiiToggleButton, usePiiScan } from './PiiBar';
 
 interface MarkdownViewerProps {
   content: string;
@@ -133,6 +133,7 @@ export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen,
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [piiOpen, setPiiOpen] = useState(false);
+  const pii = usePiiScan(content, 'text');
 
   // Scroll-position persistence. We persist only positions produced by genuine
   // user scrolling — programmatic restores never overwrite the saved value, so
@@ -382,7 +383,7 @@ export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen,
         <div className="mx-1 h-4 w-px bg-border" />
 
         <RefreshFileButton onRefresh={onRefresh} refreshing={refreshing} />
-        <PiiToggleButton active={piiOpen} onClick={() => setPiiOpen((v) => !v)} />
+        <PiiToggleButton active={piiOpen} count={pii.count} onClick={() => setPiiOpen((v) => !v)} />
 
         <SearchBar contentRef={contentRef} scrollRef={containerRef} onNavigate={markUserScrolled} />
       </div>
@@ -390,7 +391,7 @@ export function MarkdownViewer({ content, filePath, zoom, onZoomChange, tocOpen,
       {piiOpen && (
         <PiiBar
           content={content}
-          format="text"
+          hits={pii.hits}
           mode="rendered"
           contentRef={contentRef}
           scrollRef={containerRef}

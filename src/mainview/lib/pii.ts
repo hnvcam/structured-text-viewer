@@ -152,6 +152,9 @@ interface Candidate {
   kind: PiiKind;
   // Higher wins when two candidates cover the same span.
   priority: number;
+  // Levels of JSON-style string escaping the span sits under (a value inside
+  // a JSON document that was itself stored as an escaped string).
+  depth?: number;
 }
 
 function luhn(digits: string): boolean {
@@ -298,15 +301,30 @@ const KEY_RULES: [PiiKind, RegExp][] = [
   ['id', /(?:nationalid|nationalidnumber|passport|passportnumber|passportno|driverlicense|driverslicense|driverlicensenumber|licensenumber|taxid|taxnumber|taxcode|idnumber|idcard|idcardnumber|citizenid|personalid|identitynumber|identitycard|healthinsurancenumber|medicalrecordnumber|cccd|cmnd)$|^(?:tin|nin|nric|mrn|vat|vatnumber)$/],
   ['dob', /^(?:dob|dateofbirth|birthdate|birthday|birthdt|bday)$/],
   ['ip', /^(?:ip|ipaddress|ipaddr|clientip|remoteip|remoteaddr|sourceip|userip|ipv4|ipv6)$/],
-  ['name', /(?:firstname|lastname|fullname|surname|givenname|familyname|middlename|maidenname|customername|contactname|patientname|employeename|holdername|cardholder|cardholdername|personname|legalname|nickname)$/],
-  ['address', /(?:streetaddress|homeaddress|mailingaddress|billingaddress|shippingaddress|postaladdress|residentialaddress|addressline[1-3]?)$|^(?:address|addr|street|streetname|line1|line2|line3|housenumber|apartment|zip|zipcode|postcode|postalcode)$/],
+  ['name', /(?:firstname|lastname|fullname|surname|givenname|familyname|middlename|maidenname|customername|contactname|patientname|employeename|holdername|cardholder|cardholdername|personname|legalname|nickname|contactperson)$|^(?:attn|attention)$/],
+  ['address', /(?:streetaddress|homeaddress|mailingaddress|billingaddress|shippingaddress|postaladdress|residentialaddress|deliveryaddress|addressline\d?)$|^(?:address\d?|addr\d?|street\d?|streetname|streetandnumber|line[1-3]|housenumber|houseno|housenr|apartment|zip|zipcode|postcode|postalcode)$/],
 ];
 
-export function kindForKey(key: string | number | null | undefined): PiiKind | null {
+// Objects that describe a person (or their address): inside them a bare
+// "name" is a person's name, and "<word>Name" keys such as senderName are too.
+// (Words that often name non-people — driver, client, profile, parent — are left out.)
+const PERSON_WORDS =
+  'sender|receiver|recipient|addressee|consignee|consignor|shipper|shipto|billto|soldto|deliverto|customer|contact|user|person|buyer|purchaser|seller|owner|holder|patient|employee|member|guest|passenger|traveler|traveller|applicant|beneficiary|payer|payee|subscriber|tenant|student|guardian|spouse|author|address';
+const PERSON_PARENT = new RegExp(`(?:${PERSON_WORDS})(?:es|s)?$`);
+// senderName, recipientName… ("username" is a login, not a person's name).
+const PERSON_NAME_KEY = new RegExp(`^(?!user)(?:${PERSON_WORDS})name$`);
+
+// `parentKey` is the key of the object holding `key` (for an object inside an
+// array, the array's key). Bare "name" only counts under a person-like parent.
+export function kindForKey(key: string | number | null | undefined, parentKey?: string | number | null): PiiKind | null {
   if (typeof key !== 'string') return null;
   const k = normalizeKey(key);
   if (!k) return null;
   for (const [kind, re] of KEY_RULES) if (re.test(k)) return kind;
+  if (PERSON_NAME_KEY.test(k)) return 'name';
+  if ((k === 'name' || k === 'displayname') && typeof parentKey === 'string' && PERSON_PARENT.test(normalizeKey(parentKey))) {
+    return 'name';
+  }
   return null;
 }
 
@@ -318,12 +336,22 @@ function resolve(cands: Candidate[]): Candidate[] {
   const sorted = [...cands].sort(
     (a, b) => b.end - b.start - (a.end - a.start) || b.priority - a.priority || a.start - b.start
   );
+  // Taken spans never overlap, so kept sorted by start, a candidate only has
+  // to be checked against its neighbours.
   const taken: Candidate[] = [];
   for (const c of sorted) {
-    if (taken.some((t) => c.start < t.end && t.start < c.end)) continue;
-    taken.push(c);
+    let lo = 0;
+    let hi = taken.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (taken[mid].start < c.start) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && taken[lo - 1].end > c.start) continue;
+    if (lo < taken.length && taken[lo].start < c.end) continue;
+    taken.splice(lo, 0, c);
   }
-  return taken.sort((a, b) => a.start - b.start);
+  return taken;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +370,7 @@ interface JsonPrimitive {
   end: number; // token end (after closing quote)
   isString: boolean;
   key: string | null; // own key (objects) or the enclosing array's key
+  parentKey: string | null; // key of the object holding the value
   path: string;
 }
 
@@ -359,11 +388,11 @@ function tokenizeJson(src: string, from: number, to: number): JsonPrimitive[] {
   const stack: Frame[] = [];
   let i = from;
 
-  const slot = (): { path: string; key: string | null } => {
+  const slot = (): { path: string; key: string | null; parentKey: string | null } => {
     const top = stack[stack.length - 1];
-    if (!top) return { path: '$', key: null };
-    if (top.type === 'obj') return { path: childPath(top.path, top.curKey ?? ''), key: top.curKey };
-    return { path: childPath(top.path, top.index), key: top.key };
+    if (!top) return { path: '$', key: null, parentKey: null };
+    if (top.type === 'obj') return { path: childPath(top.path, top.curKey ?? ''), key: top.curKey, parentKey: top.key };
+    return { path: childPath(top.path, top.index), key: top.key, parentKey: stack[stack.length - 2]?.key ?? null };
   };
   const valueDone = () => {
     const top = stack[stack.length - 1];
@@ -477,10 +506,106 @@ interface RawHit {
   path?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Embedded structures: `"key": "value"` pairs found inside any text, at any
+// escape level — JSON stored as a string (`\"name\":\"…\"`), a Python repr
+// (`'name': '…'`), a JSON log line inside Markdown. The enclosing object's key
+// is found by walking back over the brackets, so `"sender":{"name":"…"}`
+// counts as a person's name.
+
+const QUOTED_KEY = /(?<![\w\\])(\\*)(["'])([A-Za-z_$][\w .$@-]{0,60}?)\1\2[ \t]*[:=][ \t]*(\\*)(["'])/g;
+const KEY_BEFORE = /(\\*)(["'])([A-Za-z_$][\w .$@-]{0,60}?)\1\2[ \t]*[:=][ \t]*$/;
+
+// End of a quoted value starting at `from`, closed by `bs` + `q`; -1 if the
+// line ends first.
+function quotedValueEnd(text: string, from: number, bs: string, q: string): number {
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\n' || c === '\r') return -1;
+    if (bs === '') {
+      if (c === '\\') i++;
+      else if (c === q) return i;
+    } else if (c === q && text.startsWith(bs, i - bs.length) && text[i - bs.length - 1] !== '\\') {
+      return i - bs.length;
+    }
+  }
+  return -1;
+}
+
+// Key of the object enclosing position `at` (for an object in an array, the
+// array's key), found by walking back over balanced brackets.
+function enclosingKey(text: string, at: number): string | null {
+  let depth = 0;
+  const limit = Math.max(0, at - 50_000);
+  for (let i = at - 1; i >= limit; i--) {
+    const c = text[i];
+    if (c === '}' || c === ']') depth++;
+    else if (c === '{' || c === '[') {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      const m = KEY_BEFORE.exec(text.slice(Math.max(0, i - 80), i));
+      if (m) return m[3];
+      // An array element: keep walking out to the array's key.
+      if (c === '[') return null;
+    }
+  }
+  return null;
+}
+
+// Escape levels below a run of `n` backslashes (JSON doubles them per level).
+const escapeDepth = (n: number) => Math.round(Math.log2(n + 1));
+
+function decodeLevels(value: string, depth: number): string {
+  let v = value;
+  for (let i = 0; i < depth; i++) v = decodeJsonString(v).text;
+  return v;
+}
+
+function encodeLevels(value: string, depth: number): string {
+  let v = value;
+  for (let i = 0; i < depth; i++) v = escapeJson(v);
+  return v;
+}
+
+function quotedPairCandidates(text: string, out: Candidate[]): void {
+  QUOTED_KEY.lastIndex = 0;
+  for (let m = QUOTED_KEY.exec(text); m; m = QUOTED_KEY.exec(text)) {
+    const [whole, bs, , key, vbs, vq] = m;
+    const valueStart = m.index + whole.length;
+    // Rescan from the value so pairs nested inside it are found too.
+    QUOTED_KEY.lastIndex = valueStart;
+    if (vbs !== bs) continue;
+    const kind = kindForKey(key) ?? kindForKey(key, enclosingKey(text, m.index));
+    if (!kind) continue;
+    const valueEnd = quotedValueEnd(text, valueStart, vbs, vq);
+    if (valueEnd <= valueStart) continue;
+    const depth = escapeDepth(bs.length);
+    const plain = decodeLevels(text.slice(valueStart, valueEnd), depth);
+    if (/^https?:/i.test(plain) || isMaskedOrEmpty(plain)) continue;
+    out.push({ start: valueStart, end: valueEnd, kind, priority: 2, depth });
+  }
+}
+
+// A hit for candidate `c` in `text`; `wrap` re-encodes text for its source
+// (JSON string escaping, or nothing).
+function buildHit(text: string, c: Candidate, wrap: (s: string) => string): Omit<RawHit, 'start' | 'end'> {
+  const raw = text.slice(c.start, c.end);
+  const depth = c.depth ?? 0;
+  const value = decodeLevels(raw, depth);
+  return {
+    kind: c.kind,
+    value,
+    display: wrap(raw),
+    replacement: wrap(encodeLevels(maskValue(c.kind, value), depth)),
+  };
+}
+
 function detectJson(src: string, range: [number, number]): RawHit[] {
   const hits: RawHit[] = [];
   for (const p of tokenizeJson(src, range[0], range[1])) {
-    const keyKind = kindForKey(p.key);
+    const keyKind = kindForKey(p.key, p.parentKey);
     if (!p.isString) {
       // Numbers are only PII by context; they become masked strings.
       if (!keyKind) continue;
@@ -496,18 +621,19 @@ function detectJson(src: string, range: [number, number]): RawHit[] {
     const { text, map } = decodeJsonString(raw);
     const cands: Candidate[] = [];
     patternCandidates(text, 0, cands);
-    if (keyKind && !isMaskedOrEmpty(text)) {
-      cands.push({ start: 0, end: text.length, kind: keyKind, priority: 1 });
+    if (keyKind) {
+      if (!isMaskedOrEmpty(text)) cands.push({ start: 0, end: text.length, kind: keyKind, priority: 1 });
+    } else if (/[:=]/.test(text)) {
+      // A string holding structured text of its own (an escaped JSON payload,
+      // a log line, a Python repr): look for labelled values inside it.
+      quotedPairCandidates(text, cands);
+      labelCandidates(text, cands);
     }
     for (const c of resolve(cands)) {
-      const value = text.slice(c.start, c.end);
       hits.push({
         start: bodyStart + map[c.start],
         end: bodyStart + map[c.end],
-        kind: c.kind,
-        value,
-        display: escapeJson(value),
-        replacement: escapeJson(maskValue(c.kind, value)),
+        ...buildHit(text, c, escapeJson),
         path: p.path,
       });
     }
@@ -522,10 +648,33 @@ function detectJson(src: string, range: [number, number]): RawHit[] {
 const LABEL_VALUE =
   /(?:^|[\s{(,;|>*_-])(["'`]?)([A-Za-z][A-Za-z0-9_ .-]{0,40}?)\1[ \t]*(?:\*\*|__)?[ \t]*[:=][ \t]*(?:\*\*|__)?[ \t]*(["'`]?)([^"'`\r\n|,;<>{}]+?)\3[ \t]*(?=$|[\r\n|,;<>}])/dgm;
 
+// YAML-style parent of a "key: value" line: the closest line above with less
+// indentation that is just "parent:".
+function indentParentKey(text: string, at: number): string | null {
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+  // Only for an indented label that starts its line (optionally a "- " item).
+  const lead = /^([ \t]*)(?:-[ \t]+)?$/.exec(text.slice(lineStart, at));
+  if (!lead || !lead[1]) return null;
+  const indent = lead[1];
+  let end = lineStart - 1;
+  while (end > 0) {
+    const s = text.lastIndexOf('\n', end - 1) + 1;
+    const line = text.slice(s, end);
+    end = s - 1;
+    if (!line.trim()) continue;
+    const ind = /^[ \t]*/.exec(line)![0].length;
+    if (ind >= indent.length) continue;
+    const m = /^[ \t]*(?:-[ \t]+)?["']?([A-Za-z][\w .-]{0,40}?)["']?[ \t]*:[ \t]*$/.exec(line);
+    return m ? m[1] : null;
+  }
+  return null;
+}
+
 function labelCandidates(text: string, out: Candidate[]): void {
   LABEL_VALUE.lastIndex = 0;
   for (let m = LABEL_VALUE.exec(text); m; m = LABEL_VALUE.exec(text)) {
-    const kind = kindForKey(m[2].trim());
+    const label = m[2].trim();
+    const kind = kindForKey(label) ?? kindForKey(label, indentParentKey(text, m.indices![2][0] - m[1].length));
     const span = m.indices?.[4];
     if (!kind || !span) continue;
     let [s, e] = span;
@@ -575,8 +724,16 @@ function tableCandidates(text: string, out: Candidate[]): void {
   }
   for (let i = 1; i < lines.length; i++) {
     if (!TABLE_SEPARATOR.test(lines[i].text) || !lines[i - 1].text.includes('|')) continue;
-    const kinds = tableCells(lines[i - 1].text, 0).map((c) => kindForKey(c.text.replace(/[*_`]/g, '')));
+    const headers = tableCells(lines[i - 1].text, 0).map((c) => c.text.replace(/[*_`]/g, ''));
+    const kinds = headers.map((h) => kindForKey(h));
     if (!kinds.some(Boolean)) continue;
+    // A plain "Name" column is a person's name when the table holds other
+    // personal columns (email, phone, address…), not in e.g. a parameter table.
+    if (kinds.some((k) => k && k !== 'secret' && k !== 'ip')) {
+      headers.forEach((h, col) => {
+        if (!kinds[col] && /^(?:name|names|fullname|person|contact)$/.test(normalizeKey(h))) kinds[col] = 'name';
+      });
+    }
     for (let r = i + 1; r < lines.length && lines[r].text.includes('|'); r++) {
       tableCells(lines[r].text, lines[r].start).forEach((cell, col) => {
         const kind = kinds[col];
@@ -592,12 +749,10 @@ function tableCandidates(text: string, out: Candidate[]): void {
 function detectText(src: string): RawHit[] {
   const cands: Candidate[] = [];
   patternCandidates(src, 0, cands);
+  quotedPairCandidates(src, cands);
   labelCandidates(src, cands);
   tableCandidates(src, cands);
-  return resolve(cands).map((c) => {
-    const value = src.slice(c.start, c.end);
-    return { start: c.start, end: c.end, kind: c.kind, value, display: value, replacement: maskValue(c.kind, value) };
-  });
+  return resolve(cands).map((c) => ({ start: c.start, end: c.end, ...buildHit(src, c, (s) => s) }));
 }
 
 // ---------------------------------------------------------------------------
