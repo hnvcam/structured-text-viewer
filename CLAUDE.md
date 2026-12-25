@@ -99,6 +99,9 @@ nohup ~/.local/opt/structured-text-viewer/bin/launcher >/dev/null 2>&1 &
    On Windows (legacy), run the installer produced in `artifacts/`.
 4. Confirm the installed copy is the new one (e.g. grep a new symbol in `Contents/Resources/app/bun/index.js`) and that it launches.
 
+## Git: only `main`
+This project has no branches. When asked to commit or push, commit directly on `main` and push `main` — never create a feature branch or a PR.
+
 ## Build flow
 1. Vite builds `src/mainview/` → `dist/` (hashed assets)
 2. Electrobun bundles `src/bun/index.ts` and copies `dist/` → `views/mainview/`
