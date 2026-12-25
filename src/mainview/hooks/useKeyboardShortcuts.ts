@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { copyText } from '@/lib/clipboard';
 import { FOCUS_SEARCH_EVENT } from '@/components/SearchBar';
+import { FOCUS_FILE_SEARCH_EVENT } from '@/components/FileSearchBox';
 
 interface KeyboardShortcutsOptions {
   onToggleSidebar: () => void;
@@ -62,6 +63,13 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // Cmd+Shift+F / Ctrl+Shift+F searches all files.
+      if ((ctrlKey || metaKey) && shiftKey && lowerKey === 'f') {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent(FOCUS_FILE_SEARCH_EVENT));
+        return;
+      }
+
       // Reload the open file: F5, Ctrl+R, Cmd+R.
       if (key === 'F5' || ((ctrlKey || metaKey) && !shiftKey && lowerKey === 'r')) {
         event.preventDefault();
@@ -69,7 +77,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // Folder tabs: Ctrl+Tab / Ctrl+Shift+Tab cycle, Ctrl/Cmd+1..8 jump,
+      // Tabs: Ctrl+Tab / Ctrl+Shift+Tab cycle, Ctrl/Cmd+1..8 jump,
       // Ctrl/Cmd+9 goes to the last tab, Ctrl+W closes (Cmd+W closes the window).
       if (ctrlKey && key === 'Tab') {
         event.preventDefault();

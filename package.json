@@ -14,6 +14,8 @@
     "build:linux": "vite build && electrobun build --env=stable",
     "typecheck": "tsc --noEmit",
     "test:pii": "bun scripts/check-pii-samples.ts",
+    "test:table": "bun scripts/check-tables.ts",
+    "test:search": "bun scripts/check-search.ts",
     "build:mac": "vite build && electrobun build --env=stable"
   },
   "dependencies": {
@@ -29,6 +31,8 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "electrobun": "^1.15.1",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "lucide-react": "^0.468.0",
     "mermaid": "^11.4.1",
     "react": "^19.0.0",
@@ -50,6 +54,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.0",
+    "hyparquet-writer": "^0.18.12",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",

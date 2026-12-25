@@ -325,6 +325,17 @@ body.col-resizing * {
   color: #fff;
 }
 
+/* Table viewer: keep the focused cell clear of the sticky header and row
+   numbers, and skip rendering work for rows that are scrolled out of view. */
+.table-grid {
+  scroll-padding: 2.5em 1em 1em calc(var(--row-number) + 1em);
+}
+.table-row-block {
+  width: var(--table);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1.9em;
+}
+
 /* Scrollable without a visible scrollbar (workspace tab strip) */
 .no-scrollbar {
   scrollbar-width: none;

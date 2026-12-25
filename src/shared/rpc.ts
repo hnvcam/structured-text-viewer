@@ -1,9 +1,11 @@
 import type { RPCSchema } from "electrobun/bun";
+import type { FileSearchResult, SearchSnippet } from "./fileSearch";
+import type { TableOptions, TableQuery, TableResult } from "./table";
 
 export interface FileTreeItem {
   id: string;
   name: string;
-  type: 'folder' | 'markdown' | 'mermaid' | 'svg' | 'html' | 'json';
+  type: 'folder' | 'markdown' | 'mermaid' | 'svg' | 'html' | 'json' | 'table';
   path: string;
   children?: FileTreeItem[];
 }
@@ -23,6 +25,24 @@ export type AppRPC = {
         params: { filePath: string; baseContent: string; content: string; force?: boolean };
         response: { content?: string; conflict?: 'changed' | 'missing'; error?: string };
       };
+      // A page of a CSV/Parquet file, after search, filters and sort over the
+      // whole file. Poll until `done` (see TableResult).
+      queryTable: {
+        params: { filePath: string; options: TableOptions; query: TableQuery; offset: number; limit: number };
+        response: TableResult;
+      };
+      // Text search over every supported file of a folder. The first call with a
+      // new `id` starts it; poll until `done`, and close it when finished with it.
+      searchFiles: {
+        params: { id: string; dirPath: string; text: string; skipFolders: string[]; offset: number; limit: number };
+        response: FileSearchResult;
+      };
+      // The lines around one of the matches in a file found by searchFiles.
+      searchMatch: {
+        params: { id: string; file: number; match: number };
+        response: { snippet?: SearchSnippet; error?: string };
+      };
+      closeSearch: { params: { id: string }; response: void };
       getFileStats: { params: { filePath: string }; response: { size: number; modified: string; error?: string } };
       scanDirectory: { params: { dirPath: string }; response: FileTreeItem[] };
       openExternal: { params: { url: string }; response: void };

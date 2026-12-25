@@ -1,5 +1,5 @@
 import { FileType } from '@/types';
-import { FileText, FileCode, FileJson, Folder } from 'lucide-react';
+import { FileText, FileCode, FileJson, Folder, Table2 } from 'lucide-react';
 
 interface StatusBarProps {
   filePath: string | null;
@@ -37,6 +37,8 @@ export function StatusBar({ filePath, fileSize, fileModified, fileType }: Status
               <FileCode className="h-3 w-3 flex-shrink-0" />
             ) : fileType === 'json' ? (
               <FileJson className="h-3 w-3 flex-shrink-0" />
+            ) : fileType === 'table' ? (
+              <Table2 className="h-3 w-3 flex-shrink-0" />
             ) : (
               <Folder className="h-3 w-3 flex-shrink-0" />
             )}

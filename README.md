@@ -4,7 +4,9 @@ A local Markdown, Mermaid, and SVG file explorer and viewer built with Electrobu
 
 ## Features
 
-- **File Explorer**: Browse and navigate directories containing `.md`, `.mmd`, and `.svg` files
+- **File Explorer**: Browse and navigate directories containing Markdown, Mermaid, SVG, HTML, JSON, CSV and Parquet files
+- **CSV & Parquet Tables**: View files of any size 100 rows at a time, with search, filters and sorting over the whole file
+- **Search All Files**: Search every supported file of the open folder from the title bar; results open in a tab with the lines around each match
 - **Markdown Viewer**: Full GitHub Flavored Markdown support with tables, task lists, and syntax highlighting
 - **Mermaid Diagrams**: Render Mermaid diagrams both inline in Markdown and as standalone `.mmd` files
 - **SVG Viewer**: Render SVG files inline with zoom and pan support
@@ -80,6 +82,7 @@ libasound2 libexpat1
 |----------|--------|
 | `Ctrl+B` | Toggle sidebar |
 | `Ctrl+O` | Browse directory |
+| `Ctrl+Shift+F` / `Cmd+Shift+F` | Search all files |
 | `Ctrl++` | Zoom in |
 | `Ctrl+-` | Zoom out |
 | `Ctrl+0` | Reset zoom |
@@ -109,6 +112,7 @@ tailwind.config.js
 
 - **`.md`** — Markdown files rendered with full GFM support
 - **`.mmd`** — Mermaid diagram files rendered as interactive diagrams
+- **`.csv`**, **`.tsv`**, **`.tab`**, **`.psv`**, **`.parquet`** — Data files shown as a table (view-only)
 - **`.svg`** — SVG files rendered inline with zoom and pan
 
 ## Configuration

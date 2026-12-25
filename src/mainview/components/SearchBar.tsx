@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,10 @@ import {
 
 // Fired on window by the Cmd+S / Ctrl+S / Cmd+F / Ctrl+F shortcut.
 export const FOCUS_SEARCH_EVENT = 'focusSearch';
+
+// Text a viewer's search field starts with: set when a file is opened from the
+// results of a search across all files.
+export const InitialSearchContext = createContext('');
 
 interface SearchBarProps {
   // Element whose text is searched.
@@ -29,7 +33,7 @@ interface SearchBarProps {
 // the current one. Enter / Shift+Enter step through matches, Escape clears.
 export function SearchBar({ contentRef, scrollRef, onNavigate, onQueryChange }: SearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(useContext(InitialSearchContext));
   const [ranges, setRanges] = useState<Range[]>([]);
   const [current, setCurrent] = useState(0);
   // Set when the current match should be scrolled into view after the next

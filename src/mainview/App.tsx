@@ -2,14 +2,18 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
 import { Viewer } from './components/Viewer';
+import { SearchResults } from './components/SearchResults';
 import { StatusBar } from './components/StatusBar';
+import { tabOrder } from './components/WorkspaceTabs';
 import { Separator } from './components/ui/separator';
 import { useTheme } from './hooks/useTheme';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { FileTreeItem, ViewableFileType, Workspace, isDirty } from './types';
+import { FileTreeItem, SearchTab, ViewableFileType, Workspace, isDirty } from './types';
 import { useConfirmDialog } from './components/ConfirmDialog';
 import { rpc } from './rpcClient';
+import { isTablePath } from '../shared/table';
 import { isWithin, parentPath, pathKey, samePath } from './lib/paths';
+import { cn } from './lib/utils';
 
 const DEFAULT_ZOOM = 16;
 const MIN_ZOOM = 10;
@@ -18,7 +22,7 @@ const DEFAULT_SIDEBAR_WIDTH = 280;
 const AUTO_REFRESH_MS = 15_000;
 
 function newWorkspace(dirPath: string, treeItems: FileTreeItem[]): Workspace {
-  return { dirPath, treeItems, selectedFile: null, fileType: null, content: null, savedContent: null, error: null, stats: null };
+  return { dirPath, treeItems, selectedFile: null, fileType: null, content: null, savedContent: null, error: null, stats: null, openSearch: null };
 }
 
 // Return `tree` with the folder at `folderPath` given `children`.
@@ -90,6 +94,15 @@ function App() {
   activeDirRef.current = activeDir;
 
   const active = workspaces.find((w) => w.dirPath === activeDir) ?? null;
+
+  // Search results tabs. While one is shown, activeDir is the folder it searched.
+  const [searchTabs, setSearchTabs] = useState<SearchTab[]>([]);
+  const [activeSearch, setActiveSearch] = useState<number | null>(null);
+  const searchTabsRef = useRef(searchTabs);
+  searchTabsRef.current = searchTabs;
+  const activeSearchRef = useRef(activeSearch);
+  activeSearchRef.current = activeSearch;
+  const nextSearchId = useRef(0);
 
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -181,6 +194,20 @@ function App() {
     latestFileRef.current.set(dirPath, path);
     const isCurrent = () => latestFileRef.current.get(dirPath) === path;
     try {
+      if (isTablePath(path)) {
+        // Rows are read by the viewer, a page at a time (never the whole
+        // file); new stats make it reload.
+        const stats = await rpc.request.getFileStats({ filePath: path });
+        if (!isCurrent()) return;
+        updateWorkspace(
+          dirPath,
+          stats.error
+            ? { error: stats.error, content: null, savedContent: null }
+            : { error: null, content: '', savedContent: '', stats: { size: stats.size, modified: stats.modified } }
+        );
+        return;
+      }
+
       const result = await rpc.request.readFile({ filePath: path });
       if (!isCurrent()) return;
       updateWorkspace(
@@ -294,6 +321,7 @@ function App() {
   // Open a folder in a new tab, or switch to it if it's already open.
   const openWorkspace = useCallback(async (dirPath: string) => {
     const existing = workspacesRef.current.find((w) => samePath(w.dirPath, dirPath));
+    setActiveSearch(null);
     if (existing) {
       setActiveDir(existing.dirPath);
       return;
@@ -316,13 +344,40 @@ function App() {
   }, [openWorkspace]);
 
   // Switch tabs; re-read the tab's open file in case it changed on disk.
-  const selectWorkspace = useCallback((dirPath: string) => {
-    if (dirPath === activeDirRef.current) return;
+  const selectWorkspace = useCallback((dirPath: string, searchId: number | null = null) => {
+    setActiveSearch(searchId);
+    const leaving = activeDirRef.current;
+    if (dirPath === leaving) return;
+    // The search a file was opened with isn't repeated when coming back to it.
+    if (leaving) updateWorkspace(leaving, { openSearch: null });
     setActiveDir(dirPath);
     const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
     // A file with unsaved edits is left as is (not re-read from disk).
     if (ws?.selectedFile && !isDirty(ws)) void loadFile(dirPath, ws.selectedFile);
-  }, [loadFile]);
+  }, [loadFile, updateWorkspace]);
+
+  // Search all files of the active folder, in a tab of its own.
+  const handleSearchFiles = useCallback((text: string) => {
+    const dirPath = activeDirRef.current;
+    if (!dirPath) return;
+    const existing = searchTabsRef.current.find((t) => t.dirPath === dirPath && t.text === text);
+    const id = existing?.id ?? ++nextSearchId.current;
+    setSearchTabs((prev) =>
+      existing ? prev.map((t) => (t.id === id ? { ...t, run: t.run + 1 } : t)) : [...prev, { id, dirPath, text, run: 0 }]
+    );
+    setActiveSearch(id);
+  }, []);
+
+  const selectSearch = useCallback((id: number) => {
+    const tab = searchTabsRef.current.find((t) => t.id === id);
+    if (tab) selectWorkspace(tab.dirPath, id);
+  }, [selectWorkspace]);
+
+  // Closing the shown results goes back to the folder's tab.
+  const closeSearchTab = useCallback((id: number) => {
+    setSearchTabs((prev) => prev.filter((t) => t.id !== id));
+    setActiveSearch((prev) => (prev === id ? null : prev));
+  }, []);
 
   const closeWorkspace = useCallback(async (dirPath: string) => {
     if (!(await confirmLeave(dirPath))) return;
@@ -332,41 +387,62 @@ function App() {
     const remaining = list.filter((_, i) => i !== index);
     setWorkspaces(remaining);
     latestFileRef.current.delete(dirPath);
+    setSearchTabs((prev) => prev.filter((t) => t.dirPath !== dirPath));
     if (activeDirRef.current === dirPath) {
       // Activate the tab that slides into this position, or the new last one.
       const next = remaining[Math.min(index, remaining.length - 1)];
       setActiveDir(next?.dirPath ?? null);
+      setActiveSearch(null);
       if (next?.selectedFile && !isDirty(next)) void loadFile(next.dirPath, next.selectedFile);
     }
   }, [loadFile, confirmLeave]);
 
-  const cycleWorkspace = useCallback((delta: 1 | -1) => {
-    const list = workspacesRef.current;
-    if (list.length < 2) return;
-    const index = list.findIndex((w) => w.dirPath === activeDirRef.current);
-    const next = list[(index + delta + list.length) % list.length];
-    if (next) selectWorkspace(next.dirPath);
-  }, [selectWorkspace]);
+  // Keyboard navigation goes through folder and search tabs alike.
+  const listTabs = useCallback(
+    () => tabOrder(workspacesRef.current.map((w) => w.dirPath), searchTabsRef.current),
+    []
+  );
+  const selectTab = useCallback((tab: string | number | undefined) => {
+    if (typeof tab === 'number') selectSearch(tab);
+    else if (tab !== undefined) selectWorkspace(tab);
+  }, [selectSearch, selectWorkspace]);
 
-  const selectWorkspaceAt = useCallback((index: number) => {
-    const list = workspacesRef.current;
-    const ws = index < 0 ? list[list.length - 1] : list[index];
-    if (ws) selectWorkspace(ws.dirPath);
-  }, [selectWorkspace]);
+  const cycleTab = useCallback((delta: 1 | -1) => {
+    const list = listTabs();
+    const index = list.indexOf(activeSearchRef.current ?? activeDirRef.current ?? '');
+    selectTab(list[(index + delta + list.length) % list.length]);
+  }, [listTabs, selectTab]);
 
-  const closeActiveWorkspace = useCallback(() => {
-    if (activeDirRef.current) void closeWorkspace(activeDirRef.current);
-  }, [closeWorkspace]);
+  const selectTabAt = useCallback((index: number) => {
+    selectTab(listTabs().at(index));
+  }, [listTabs, selectTab]);
+
+  const closeActiveTab = useCallback(() => {
+    if (activeSearchRef.current !== null) closeSearchTab(activeSearchRef.current);
+    else if (activeDirRef.current) void closeWorkspace(activeDirRef.current);
+  }, [closeSearchTab, closeWorkspace]);
 
   // Handle file selection
-  const handleSelectFile = useCallback(async (dirPath: string, path: string, type: ViewableFileType) => {
+  const handleSelectFile = useCallback(async (dirPath: string, path: string, type: ViewableFileType, searchText?: string) => {
     const ws = workspacesRef.current.find((w) => w.dirPath === dirPath);
     if (isDirty(ws)) {
       // Re-selecting the edited file keeps the edits.
-      if (ws?.selectedFile === path) return;
+      if (ws?.selectedFile === path) {
+        if (searchText) updateWorkspace(dirPath, { openSearch: { id: ++nextSearchId.current, text: searchText } });
+        setActiveSearch(null);
+        return;
+      }
       if (!(await confirmLeave(dirPath))) return;
     }
-    updateWorkspace(dirPath, { selectedFile: path, fileType: type, error: null });
+    setActiveSearch(null);
+    updateWorkspace(dirPath, {
+      selectedFile: path,
+      fileType: type,
+      error: null,
+      // Another file's stats don't apply to this one.
+      ...(ws?.selectedFile !== path && { stats: null, openSearch: null }),
+      ...(searchText && { openSearch: { id: ++nextSearchId.current, text: searchText } }),
+    });
     await loadFile(dirPath, path);
   }, [updateWorkspace, loadFile, confirmLeave]);
 
@@ -530,6 +606,7 @@ function App() {
 
   // Cmd/Ctrl+S saves when the open file has unsaved changes.
   const handleSaveShortcut = useCallback((): boolean => {
+    if (activeSearchRef.current !== null) return false; // the file isn't on screen
     const ws = workspacesRef.current.find((w) => w.dirPath === activeDirRef.current);
     if (!isDirty(ws)) return false;
     handleSave();
@@ -570,6 +647,13 @@ function App() {
     updateHiddenFolders(hiddenFoldersRef.current.filter((p) => !samePath(p, folderPath)));
   }, [updateHiddenFolders]);
 
+  // F5 / Cmd+R: search again, or reload the open file.
+  const handleRefreshShortcut = useCallback(() => {
+    const id = activeSearchRef.current;
+    if (id === null) void handleRefreshFile();
+    else setSearchTabs((prev) => prev.map((t) => (t.id === id ? { ...t, run: t.run + 1 } : t)));
+  }, [handleRefreshFile]);
+
   // Keyboard shortcuts
   useKeyboardShortcuts({
     onToggleSidebar: () => setSidebarOpen((prev) => !prev),
@@ -578,11 +662,11 @@ function App() {
     onZoomIn: handleZoomIn,
     onZoomOut: handleZoomOut,
     onZoomReset: handleZoomReset,
-    onRefresh: handleRefreshFile,
+    onRefresh: handleRefreshShortcut,
     onSave: handleSaveShortcut,
-    onCloseTab: closeActiveWorkspace,
-    onCycleTab: cycleWorkspace,
-    onSelectTab: selectWorkspaceAt,
+    onCloseTab: closeActiveTab,
+    onCycleTab: cycleTab,
+    onSelectTab: selectTabAt,
   });
 
   return (
@@ -597,6 +681,11 @@ function App() {
         activeDir={activeDir}
         onSelectWorkspace={selectWorkspace}
         onCloseWorkspace={closeWorkspace}
+        searchTabs={searchTabs}
+        activeSearch={activeSearch}
+        onSelectSearch={selectSearch}
+        onCloseSearch={closeSearchTab}
+        onSearchFiles={handleSearchFiles}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -617,12 +706,16 @@ function App() {
           onResize={setSidebarWidth}
           onExpandStateChange={handleExpandStateChange}
         />
-        <div className="flex-1 overflow-hidden">
+        {/* The viewer and every results tab stay mounted while hidden, so
+            switching between them keeps their place. */}
+        <div className={cn('flex-1 overflow-hidden', activeSearch !== null && 'hidden')}>
           <Viewer
             filePath={active?.selectedFile ?? null}
             fileType={active?.fileType ?? null}
             content={active?.content ?? null}
+            fileVersion={active?.stats ? `${active.stats.size}:${active.stats.modified}` : null}
             error={active?.error ?? null}
+            openSearch={active?.openSearch ?? null}
             zoom={zoom}
             onZoomChange={setZoom}
             tocOpen={tocOpen}
@@ -635,13 +728,27 @@ function App() {
             onDiscard={handleDiscard}
           />
         </div>
+        {searchTabs.map((tab) => (
+          <div key={tab.id} className={cn('min-w-0 flex-1 overflow-hidden', tab.id !== activeSearch && 'hidden')}>
+            <SearchResults
+              tab={tab}
+              hiddenFolders={hiddenFolders}
+              zoom={zoom}
+              onOpenFile={(path, type) => void handleSelectFile(tab.dirPath, path, type, tab.text)}
+            />
+          </div>
+        ))}
       </div>
-      <StatusBar
-        filePath={active?.selectedFile ?? null}
-        fileSize={active?.stats?.size ?? null}
-        fileModified={active?.stats?.modified ?? null}
-        fileType={active?.fileType ?? null}
-      />
+      {activeSearch === null ? (
+        <StatusBar
+          filePath={active?.selectedFile ?? null}
+          fileSize={active?.stats?.size ?? null}
+          fileModified={active?.stats?.modified ?? null}
+          fileType={active?.fileType ?? null}
+        />
+      ) : (
+        <StatusBar filePath={activeDir} fileSize={null} fileModified={null} fileType={null} />
+      )}
       {dialog}
     </div>
   );

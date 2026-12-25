@@ -3,7 +3,9 @@ import { MermaidViewer } from './MermaidViewer';
 import { SvgViewer } from './SvgViewer';
 import { HtmlViewer } from './HtmlViewer';
 import { JsonViewer } from './JsonViewer';
-import type { FileType } from '@/types';
+import { TableViewer } from './TableViewer';
+import { InitialSearchContext } from './SearchBar';
+import type { FileType, Workspace } from '@/types';
 import { FileText, AlertCircle, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -11,7 +13,11 @@ interface ViewerProps {
   filePath: string | null;
   fileType: FileType;
   content: string | null;
+  // Size and modification time of the open file; tables reload when it changes.
+  fileVersion: string | null;
   error: string | null;
+  // Search to start the viewer with (file opened from search results).
+  openSearch: Workspace['openSearch'];
   zoom: number;
   onZoomChange: (zoom: number) => void;
   tocOpen: boolean;
@@ -51,13 +57,18 @@ export function Viewer(props: ViewerProps) {
     <div className="flex h-full flex-col">
       {dirty && <UnsavedBar saving={saving} onSave={onSave} onDiscard={onDiscard} />}
       <div className="min-h-0 flex-1">
-        <ViewerBody {...props} />
+        <InitialSearchContext.Provider value={props.openSearch?.text ?? ''}>
+          <ViewerBody {...props} />
+        </InitialSearchContext.Provider>
       </div>
     </div>
   );
 }
 
-function ViewerBody({ filePath, fileType, content, error, zoom, onZoomChange, tocOpen, onRefresh, refreshing, onEdit }: ViewerProps) {
+function ViewerBody({ filePath, fileType, content, fileVersion, error, openSearch, zoom, onZoomChange, tocOpen, onRefresh, refreshing, onEdit }: ViewerProps) {
+  // A new key remounts the viewer: for another file, or a search to start with.
+  const viewerKey = openSearch ? `${filePath}#${openSearch.id}` : filePath;
+
   if (error) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
@@ -70,20 +81,35 @@ function ViewerBody({ filePath, fileType, content, error, zoom, onZoomChange, to
     );
   }
 
+  // Tables read their rows themselves, a page at a time.
+  if (filePath && fileType === 'table') {
+    return (
+      <div key={viewerKey} className="h-full">
+        {fileVersion !== null && (
+          <TableViewer
+            filePath={filePath}
+            fileVersion={fileVersion}
+            zoom={zoom}
+            onZoomChange={onZoomChange}
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (!filePath || !content) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 text-muted-foreground">
         <FileText className="h-24 w-24 opacity-20" />
         <div className="text-center">
           <h2 className="text-lg font-medium">No File Selected</h2>
-          <p className="mt-1 text-sm">Select a Markdown, Mermaid, SVG, HTML, or JSON file from the sidebar to view its content</p>
+          <p className="mt-1 text-sm">Select a Markdown, Mermaid, SVG, HTML, JSON, CSV, or Parquet file from the sidebar to view its content</p>
         </div>
       </div>
     );
   }
-
-  // Use unique key based on file path to force complete remount when switching files
-  const viewerKey = filePath;
 
   if (fileType === 'mermaid') {
     return (

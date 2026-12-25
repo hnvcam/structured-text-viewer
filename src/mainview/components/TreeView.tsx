@@ -1,5 +1,5 @@
 import { Tree, NodeApi, TreeApi } from 'react-arborist';
-import { FileText, FileCode, FileImage, FileJson, ChevronRight, FolderOpen, Globe, Eye, EyeOff } from 'lucide-react';
+import { FileText, FileCode, FileImage, FileJson, Table2, ChevronRight, FolderOpen, Globe, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FileTreeItem, ViewableFileType } from '@/types';
 import { useCallback, useRef, useState, useEffect, createContext, useContext } from 'react';
@@ -40,6 +40,8 @@ export function FileIcon({ type, className = 'h-4 w-4' }: { type: FileTreeItem['
       return <Globe className={cn(className, 'text-orange-500')} />;
     case 'json':
       return <FileJson className={cn(className, 'text-teal-500')} />;
+    case 'table':
+      return <Table2 className={cn(className, 'text-emerald-600')} />;
   }
 }
 
@@ -140,8 +142,12 @@ export function TreeView({
     }
   }, []);
 
+  // Set while the tree's selection is changed from here, not by the user.
+  const syncingSelection = useRef(false);
+
   const handleSelect = useCallback(
     (selection: NodeApi<TreeNode>[]) => {
+      if (syncingSelection.current) return;
       if (selection.length > 0) {
         const node = selection[0];
         if (node && node.data.type !== 'folder') {
@@ -168,6 +174,16 @@ export function TreeView({
     },
     [expandedState, onExpandStateChange]
   );
+
+  // Highlight the open file when it wasn't opened by clicking it in this tree.
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree || !selectedFile || tree.isSelected(selectedFile)) return;
+    syncingSelection.current = true;
+    tree.setSelection({ ids: [selectedFile], anchor: selectedFile, mostRecent: selectedFile });
+    syncingSelection.current = false;
+    if (tree.get(selectedFile)) void tree.scrollTo(selectedFile);
+  }, [selectedFile]);
 
   // Select the current file in tree when it changes and expand parents
   const hasExpandedParents = useRef(false);

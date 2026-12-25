@@ -11,20 +11,25 @@ Desktop Markdown & Mermaid file explorer/viewer built with Electrobun (cross-pla
 ```
 src/
   bun/index.ts          — Main process: window, RPC handlers, fs ops, config store
+  bun/table/            — CSV/Parquet engine: csv.ts, parquet.ts (hyparquet) sources; query.ts runs search/filters/sort over the whole file and pages the result
+  bun/files.ts          — which files the app opens (viewableType), tree order, BSON → JSON text
+  bun/fileSearch.ts     — text search across all files of a folder
   mainview/
     index.tsx           — Webview entry (React root, imports rpcClient + index.css)
     rpcClient.ts        — Electroview RPC singleton — import rpc from here
     App.tsx             — Root React component
     index.html          — HTML template (Vite entry: <script src="./index.tsx">)
     index.css           — Tailwind source (@tailwind directives, imported in index.tsx)
-    components/         — TitleBar, Sidebar, TreeView, Viewer, MarkdownViewer, MermaidViewer, JsonViewer (.json/.jsonp; .bson decoded to Extended JSON in bun readFile), StatusBar, PiiBar (PII review/anonymize), ConfirmDialog
-    hooks/              — useTheme, useKeyboardShortcuts
+    components/         — TitleBar, Sidebar, TreeView, Viewer, MarkdownViewer, MermaidViewer, JsonViewer (.json/.jsonp; .bson decoded to Extended JSON in bun readFile), TableViewer (.csv/.tsv/.tab/.psv/.parquet, with TableSearch, TableFilters), FileSearchBox + SearchResults (search all files), StatusBar, PiiBar (PII review/anonymize), ConfirmDialog
+    hooks/              — useTheme, useKeyboardShortcuts, useTableRows (polls queryTable, keeps the loaded rows), useFileSearch (polls searchFiles)
     lib/utils.ts        — cn() (clsx + tailwind-merge)
     lib/pii.ts          — PII detection (patterns + validators + key/label/table context, incl. key/value pairs nested in escaped JSON / Python-repr strings) and masking, on source text
     lib/piiLocate.ts    — maps PII hits (source offsets) to DOM Ranges per viewer (rendered / json / source)
     lib/textSearch.ts   — DOM text index + CSS Custom Highlight channels ('search', 'pii')
     types/index.ts      — FileTreeItem, FileStats, AppState
   shared/rpc.ts         — AppRPC type schema (shared bun ↔ webview)
+  shared/fileSearch.ts  — types of the search across all files
+  shared/table.ts       — table query/result types and the matching rules used on both sides
   types/three.d.ts      — Stub to suppress missing @types/three in electrobun
 vite.config.ts          — Vite config (root: src/mainview, outDir: dist/)
 electrobun.config.ts    — Electrobun build config (copies dist/ → views/)
@@ -32,6 +37,8 @@ tailwind.config.js      — Tailwind (content: src/mainview/**)
 tsconfig.json           — TS config (@/* → src/mainview/*)
 sample-piis/            — synthetic PII sample files + expected.json (what must / must not be detected)
 scripts/check-pii-samples.ts — `bun run test:pii`: checks every sample against expected.json
+scripts/check-search.ts — `bun run test:search`: search across all files, against a plain search of generated data
+scripts/check-tables.ts — `bun run test:table`: CSV/Parquet reading and queries on generated data
 ```
 
 ## Build
@@ -42,11 +49,27 @@ bun run build:win    # vite build + electrobun build --env=stable (produces inst
 bun run build:mac    # same, on macOS → build/stable-macos-arm64/*.app + artifacts/*.dmg (unsigned)
 bun run typecheck    # tsc --noEmit
 bun run test:pii     # PII detection regression check over sample-piis/
+bun run test:table   # CSV/Parquet engine checks (--large adds timings on a ~700 MB file)
+bun run test:search  # Search-all-files checks; `bun scripts/check-search.ts <folder> <text>` times one search
 ```
 
 ## PII
-- Every viewer runs `usePiiScan(content, format)` (PiiBar.tsx) on open/refresh/edit; the toolbar PII button turns red with the hit count when anything is found.
+- Tables (CSV/Parquet) are deliberately not scanned for PII. Every other viewer runs `usePiiScan(content, format)` (PiiBar.tsx) on open/refresh/edit; the toolbar PII button turns red with the hit count when anything is found.
 - When detection misses something (or flags a non-PII value), add a synthetic sample to `sample-piis/` and list the values under `pii` / `notPii` in `expected.json`, then make `bun run test:pii` pass. Never put real personal data in samples.
+
+## Tables (CSV / Parquet)
+- View-only. The webview never gets the whole file: it shows 100 rows (`TABLE_PAGE_SIZE`) and adds 100 per "Load more"; search, filters and sort run over the whole file in bun.
+- `queryTable` is polled: each call returns what's ready within ~300 ms, and `done` says when the query has finished. Don't turn it into one long request (RPC times out).
+- Queries share the thread that serves RPC: call `breathe()` in any long loop.
+- `readFile` is not used for table files; `loadFile` in App.tsx only fetches stats, and new stats make TableViewer reload.
+- In csv.ts the row index (bytes) and `parseRows` (text) must agree on where rows end; `test:table` fuzzes this.
+
+## Search all files
+- The title bar box searches the active folder on Enter and opens a results tab (`SearchTab`) after that folder's tab. While it's shown, `activeSearch` is its id and `activeDir` is still its folder. Results tabs aren't saved between runs.
+- Covers the same files as the tree (`viewableType`, no dot folders), including the sidebar's hidden folders unless "Skip hidden folders" is ticked. Case-insensitive, on the file's source text; BSON as its JSON, Parquet cell by cell with rows shown as lines.
+- `searchFiles` is polled like `queryTable`. The bun side keeps only match positions (at most `MAX_FILE_MATCHES` per file); `searchMatch` reads the lines around one match back from disk and refuses if the file changed.
+- Opening a result sets `Workspace.openSearch`, which remounts the viewer with its own search field filled in (`InitialSearchContext`).
+- The viewer and results tabs stay mounted while hidden so they keep their scroll position.
 
 ## After every change: rebuild AND install locally (required)
 The user runs the installed app, not the dev build — a fix is not done until it's installed.
@@ -103,6 +126,10 @@ nohup ~/.local/opt/structured-text-viewer/bin/launcher >/dev/null 2>&1 &
 | `setWorkspaces` | `{ directories, active }` | `void` |
 | `readFile` | `{ filePath }` | `{ content, error? }` |
 | `saveFile` | `{ filePath, baseContent, content, force? }` | `{ content?, conflict?: 'changed' \| 'missing', error? }` — refuses if disk ≠ `baseContent` unless `force`; .bson edits are diffed against the Extended JSON view and applied to the typed docs |
+| `queryTable` | `{ filePath, options, query, offset, limit }` | `TableResult` — a page of a CSV/Parquet file; poll until `done` |
+| `searchFiles` | `{ id, dirPath, text, skipFolders, offset, limit }` | `FileSearchResult` — matching files; a new `id` starts the search, poll until `done` |
+| `searchMatch` | `{ id, file, match }` | `{ snippet?, error? }` — the lines around one match |
+| `closeSearch` | `{ id }` | `void` |
 | `getFileStats` | `{ filePath }` | `{ size, modified, error? }` |
 | `scanDirectory` | `{ dirPath }` | `FileTreeItem[]` |
 | `openExternal` | `{ url }` | `void` |

@@ -1,5 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Menu, Sun, Moon, RefreshCw, PanelRight } from 'lucide-react';
+import type { SearchTab } from '@/types';
+import { FileSearchBox } from './FileSearchBox';
 import { WorkspaceTabs, WorkspaceTab } from './WorkspaceTabs';
 
 interface TitleBarProps {
@@ -12,6 +14,11 @@ interface TitleBarProps {
   activeDir: string | null;
   onSelectWorkspace: (dirPath: string) => void;
   onCloseWorkspace: (dirPath: string) => void;
+  searchTabs: SearchTab[];
+  activeSearch: number | null;
+  onSelectSearch: (id: number) => void;
+  onCloseSearch: (id: number) => void;
+  onSearchFiles: (text: string) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
 }
@@ -26,6 +33,11 @@ export function TitleBar({
   activeDir,
   onSelectWorkspace,
   onCloseWorkspace,
+  searchTabs,
+  activeSearch,
+  onSelectSearch,
+  onCloseSearch,
+  onSearchFiles,
   theme,
   onToggleTheme,
 }: TitleBarProps) {
@@ -57,8 +69,14 @@ export function TitleBar({
         activeDir={activeDir}
         onSelect={onSelectWorkspace}
         onClose={onCloseWorkspace}
+        searchTabs={searchTabs}
+        activeSearch={activeSearch}
+        onSelectSearch={onSelectSearch}
+        onCloseSearch={onCloseSearch}
         onOpen={onBrowseDirectory}
       />
+
+      <FileSearchBox activeDir={activeDir} searchTabActive={activeSearch !== null} onSearch={onSearchFiles} />
 
       <div className="flex flex-shrink-0 items-center gap-1">
         <Button

@@ -1,9 +1,12 @@
 import { BrowserWindow, BrowserView, Utils, Updater, ApplicationMenu } from "electrobun/bun";
 import type { AppRPC, FileTreeItem } from "../shared/rpc";
+import { bsonToJson, compareNames, isBsonPath, viewableType } from "./files";
+import { closeSearch, searchFiles, searchMatch } from "./fileSearch";
+import { queryTable } from "./table/query";
 import path from "path";
 import fs from "fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { BSON, EJSON, Long } from "bson";
+import { BSON, EJSON } from "bson";
 
 // Call before any window is created.
 // Try V2 (per-monitor, Windows 10 1703+) first, fall back to V1.
@@ -215,43 +218,6 @@ function resolveImage(markdownPath: string, src: string): { dataUrl?: string; er
   }
 }
 
-// Decode a .bson file to (relaxed) MongoDB Extended JSON text for the JSON
-// viewer. A file may hold several concatenated documents (mongodump output),
-// each prefixed by its int32 little-endian length; those become an array.
-// Relaxed Extended JSON writes every int64 as a plain number, which silently
-// rounds values beyond 2^53. Keep those exact as canonical {"$numberLong": "…"}.
-function preserveUnsafeLongs(value: unknown): unknown {
-  if (value instanceof Long) {
-    const safe = value.lessThanOrEqual(Number.MAX_SAFE_INTEGER) && value.greaterThanOrEqual(Number.MIN_SAFE_INTEGER);
-    return safe ? value : { $numberLong: value.toString() };
-  }
-  if (Array.isArray(value)) return value.map(preserveUnsafeLongs);
-  // Recurse into plain documents only; other BSON types serialize themselves.
-  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = preserveUnsafeLongs(v);
-    return out;
-  }
-  return value;
-}
-
-function bsonToJson(filePath: string): string {
-  const buf = fs.readFileSync(filePath);
-  const docs: unknown[] = [];
-  let offset = 0;
-  while (offset < buf.length) {
-    if (buf.length - offset < 5) throw new Error(`Truncated BSON document at byte ${offset}`);
-    const size = buf.readInt32LE(offset);
-    if (size < 5 || offset + size > buf.length) {
-      throw new Error(`Invalid BSON document length ${size} at byte ${offset}`);
-    }
-    docs.push(preserveUnsafeLongs(BSON.deserialize(buf.subarray(offset, offset + size), { promoteLongs: false })));
-    offset += size;
-  }
-  if (docs.length === 0) throw new Error("Empty BSON file");
-  return EJSON.stringify(docs.length === 1 ? docs[0] : docs, undefined, 2, { relaxed: true });
-}
-
 function readBsonDocs(filePath: string): unknown[] {
   const buf = fs.readFileSync(filePath);
   const docs: unknown[] = [];
@@ -310,10 +276,6 @@ function editedBson(filePath: string, baseContent: string, content: string): Buf
   return Buffer.concat(out.map((d) => BSON.serialize(d as Record<string, unknown>)));
 }
 
-function isBsonPath(filePath: string): boolean {
-  return filePath.toLowerCase().endsWith(".bson");
-}
-
 // The file's content as the viewer shows it (BSON decoded to Extended JSON).
 function readViewContent(filePath: string): string {
   return isBsonPath(filePath) ? bsonToJson(filePath) : fs.readFileSync(filePath, "utf-8");
@@ -353,8 +315,6 @@ function saveFile(
   }
 }
 
-const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
 function scanDirectory(dirPath: string): FileTreeItem[] {
   const result: FileTreeItem[] = [];
   try {
@@ -364,7 +324,7 @@ function scanDirectory(dirPath: string): FileTreeItem[] {
     // numbers in natural order so "file2" comes before "file10").
     const entries = fs
       .readdirSync(dirPath, { withFileTypes: true })
-      .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      .sort((a, b) => compareNames(a.name, b.name));
 
     for (const entry of entries) {
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
@@ -375,16 +335,15 @@ function scanDirectory(dirPath: string): FileTreeItem[] {
 
     for (const entry of entries) {
       const fileName = entry.name;
-      const lowerName = fileName.toLowerCase();
-      const ext = path.extname(fileName).toLowerCase();
-      if (entry.isFile() && (lowerName.endsWith(".md") || lowerName.endsWith(".mmd") || lowerName.endsWith(".svg") || lowerName.endsWith(".html") || lowerName.endsWith(".htm") || lowerName.endsWith(".json") || lowerName.endsWith(".jsonp") || lowerName.endsWith(".bson"))) {
+      const type = viewableType(fileName);
+      if (entry.isFile() && type) {
         const fullPath = path.join(dirPath, fileName);
         try {
           fs.accessSync(fullPath, fs.constants.R_OK);
           result.push({
             id: fullPath,
             name: fileName,
-            type: ext === ".md" ? "markdown" : ext === ".svg" ? "svg" : (ext === ".html" || ext === ".htm") ? "html" : (ext === ".json" || ext === ".jsonp" || ext === ".bson") ? "json" : "mermaid",
+            type,
             path: fullPath,
           });
         } catch {
@@ -422,6 +381,10 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         }
       },
       saveFile: ({ filePath, baseContent, content, force }) => saveFile(filePath, baseContent, content, !!force),
+      queryTable: (params) => queryTable(params),
+      searchFiles: (params) => searchFiles(params),
+      searchMatch: (params) => searchMatch(params),
+      closeSearch: ({ id }) => { closeSearch(id); },
       getFileStats: ({ filePath }) => {
         try {
           const stats = fs.statSync(filePath);

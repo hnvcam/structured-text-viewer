@@ -1,7 +1,7 @@
 export interface FileTreeItem {
   id: string;
   name: string;
-  type: 'folder' | 'markdown' | 'mermaid' | 'svg' | 'html' | 'json';
+  type: 'folder' | 'markdown' | 'mermaid' | 'svg' | 'html' | 'json' | 'table';
   path: string;
   children?: FileTreeItem[];
 }
@@ -40,6 +40,18 @@ export interface Workspace {
   savedContent: string | null;
   error: string | null;
   stats: { size: number; modified: string } | null;
+  // Set when the open file was opened from search results: its viewer starts
+  // with this search.
+  openSearch: { id: number; text: string } | null;
+}
+
+// A tab with the results of searching all files of an open folder.
+export interface SearchTab {
+  id: number;
+  dirPath: string;
+  text: string;
+  // Increased to search again.
+  run: number;
 }
 
 export function isDirty(ws: Pick<Workspace, 'content' | 'savedContent'> | null | undefined): boolean {
